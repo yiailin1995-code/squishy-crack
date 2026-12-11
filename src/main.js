@@ -1,0 +1,197 @@
+import * as THREE from 'three';
+import './style.css';
+import { createScene, PLATE } from './scene.js';
+import { built, loadHand } from './hand.js';
+import models from 'virtual:models';
+import { createAudio } from './audio.js';
+import { HALF } from './shape.js';
+import { createPace } from './pace.js';
+import { createPointer, createCameraHands, startPose } from './controls.js';
+
+const $ = id => document.getElementById(id), V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const S = createScene($('stage')), LITE = import.meta.env.MODE === 'artifact', audio = createAudio(import.meta.env.BASE_URL), pointer = createPointer($('stage'), S.camera), cam = createCameraHands(), pace = createPace();
+const sim = new Worker(new URL('./sim.worker.js', import.meta.url), { type: 'module' });
+let mode = 'pointer', seed = 1, busy = true, last = null, pendingDt = 0, epoch = 0, muted = false;
+const origin = V(), stats = { sim: 0, track: 0, fps: 60, rate: 0, gap: 100, delay: 80 };
+
+Object.assign(built, models);
+if (LITE) { document.body.classList.add('lite'); $('mouse').classList.add('main'); $('mouse').textContent = '開始捏'; document.querySelector('#intro p').textContent = '外殼脆，裡面軟。按住把它捏開，再往外拖把內餡拉長。'; document.querySelector('#intro small').textContent = '用滑鼠或手指玩，建議打開聲音。'; }
+S.newShell(seed);
+const hands = Object.fromEntries(await Promise.all(['right', 'left'].map(async s => [s, await loadHand(s, S.skin, S.nail, S.sleeve)])));
+S.scene.add(hands.right.group, hands.left.group);
+// In a mirror your right hand is on the right but looks like a left hand, so camera play swaps the models.
+const model = s => hands[mode === 'camera' ? (s === 'right' ? 'left' : 'right') : s];
+const ghosts = {}; let phase = 'guide', alone = 0;
+async function makeGhosts() {
+  if (ghosts.right) return;
+  for (const s of ['right', 'left']) { const mat = S.ghost(), h = await loadHand(s === 'right' ? 'left' : 'right', mat, mat, mat); h.group.traverse(o => { o.castShadow = o.receiveShadow = false; if (o.isMesh && !o.isSkinnedMesh) o.visible = false; }); h.mat = mat; h.group.visible = false; ghosts[s] = h; S.scene.add(h.group); }
+  const c = createCameraHands(); for (const s of ['right', 'left']) { const m = s === 'right' ? 1 : -1; c.hands[s].lm = startPose(m); c.hands[s].center.set(m * 5, -2.9, 0); }
+  c.begin(['right', 'left']); for (let i = 0; i < 80; i++) c.play(['right', 'left'], s => ghosts[s], 1 / 60, true);
+  for (const s of ['right', 'left']) ghosts[s].commit();
+}
+const GUIDE = { none: '舉起手，讓鏡頭看到拇指和食指', turn: '轉一下手，讓鏡頭同時看到兩個指尖', wide: '拇指和食指張開一點', solo: '很好，另一隻手也可以一起來', hold: '很好，保持一下' };
+
+sim.onerror = e => say(`模擬啟動失敗：${e.message || '請重新整理'}`);
+sim.onmessage = ({ data }) => {
+  if (data.type === 'ready') { busy = false; return; }
+  busy = false; if (data.epoch !== undefined && data.epoch !== epoch) return;
+  last = data; S.update(data); audio.play(data.events, data.activity, data.stirX, strain(data.load), data.touch); stats.sim += (data.ms - stats.sim) * 0.1;
+  if (data.broken > 0.02) {
+    stretched ||= data.pulled > 1; gathered ||= stretched && data.pulled < 0.5;
+    const tip = squeezed ? '' : data.broken > 0.4 && !stretched ? (mode === 'camera' ? '兩手捏緊，再往左右拉，可以把內餡拉長' : '按住再往旁邊拖，可以把內餡拉長') : stretched && !gathered ? (mode === 'camera' ? '捏緊往中間靠，可以推回一團' : '按住一端往中間拖，可以推回一團') : !turned ? '按方向鍵或右上角按鈕，可以把它轉到別的面' : '';
+    $('hint').classList.toggle('gone', !tip); if (tip) $('hint').textContent = tip;
+  }
+};
+
+// the shell creaks a little while a finger leans harder on it, just before it gives
+let loads = []; const strain = l => { let s = 0; l.forEach((v, i) => { s += Math.max(0, v - (loads[i] || 0)); }); loads = l; return s; };
+// ---------- turning the block to another face ----------
+const turnQ = new THREE.Quaternion(), goalQ = new THREE.Quaternion(); let size = HALF, squeezed = false, turned = false, stretched = false, gathered = false;
+const turning = () => turnQ.angleTo(goalQ) > 0.08;
+/** x: +1 right, -1 left · y: +1 up, -1 down. The face you see moves that way. Not while something is stuck in it. */
+function turn(x, y) {
+  if (!playing() || turning()) return;
+  if (squeezed) { say('先鬆開手指，再轉面'); return; }
+  goalQ.premultiply(new THREE.Quaternion().setFromAxisAngle(x ? V(0, 1, 0) : V(1, 0, 0), (x || -y) * Math.PI / 2)).normalize();
+  const c = [V(HALF[0]), V(0, HALF[1]), V(0, 0, HALF[2])].map(v => v.applyQuaternion(goalQ)); size = ['x', 'y', 'z'].map(a => c.reduce((s, v) => s + Math.abs(v[a]), 0));
+  turned = true; $('hint').classList.add('gone');
+}
+const playing = () => document.body.classList.contains('playing');
+// ---------- frame ----------
+let prev = performance.now(), slow = 0;
+let manual = false;
+function loop(now) { requestAnimationFrame(loop); if (manual || (mode === 'camera' && !(S.idle && pace.due(now)))) return; frame(now); }
+function frame(now) {
+  const dt = Math.min((now - prev) / 1000, 0.1); prev = now; pendingDt += dt;
+  stats.fps += (1 / Math.max(dt, 1e-3) - stats.fps) * 0.05;
+  if (mode === 'pointer' && document.visibilityState === 'visible') { slow = dt >= 0.1 ? 0 : dt > 0.028 ? slow + 1 : Math.max(0, slow - 0.5); if (slow > 50 && S.quality > 0.55) { S.setQuality(S.quality - 0.15); slow = 0; } }
+
+  turnQ.slerp(goalQ, 1 - Math.exp(-dt * 13)); if (turnQ.angleTo(goalQ) < 0.01) turnQ.copy(goalQ);
+  const info = {}, t = now / 1000, long = last?.across ? last.pulled : 0; let rays = [], key, pull = null;
+  if (mode === 'pointer') {
+    origin.lerp(playing() ? V(0, Math.sin(t * 1.1) * 0.05, 0) : V(0, -1.2, -3.6), 1 - Math.exp(-dt * 8));
+    pointer.update(dt, size, long); pull = pointer.state.pull; squeezed = pointer.state.press > 0.12;
+    for (const s in ghosts) ghosts[s].group.visible = false;
+    for (const s of ['right', 'left']) { info[s] = { press: [0], ...pointer.apply(hands[s], s === 'right' ? 1 : -1, origin, t) }; hands[s].group.visible = playing(); }
+  } else {
+    const on = ['right', 'left'].filter(s => cam.visible(s, now));
+    on.forEach(s => cam.predict(s, now));
+    if (phase === 'guide') {
+      const g = cam.guide(now, dt); $('guide-text').textContent = GUIDE[g.step]; $('guide-bar').style.transform = `scaleX(${g.progress})`;
+      for (const s of ['right', 'left']) if (ghosts[s]) { const u = ghosts[s].mat.uniforms.k; u.value += ((g.ok[s] ? 1 : 0) - u.value) * (1 - Math.exp(-dt * 10)); }
+      if (g.progress >= 1) startPlay(on);
+    } else { alone = on.length ? 0 : alone + dt; if (alone > 6) setPhase('guide'); }
+    for (const s of ['right', 'left']) { if (ghosts[s]) ghosts[s].group.visible = phase === 'guide'; model(s).group.visible = phase === 'live' && on.includes(s); }
+    const plan = on.length ? cam.play(on, model, dt, phase === 'live', size, last) : null; rays = plan?.rays || []; key = plan?.key; pull = plan?.pull ?? null; if (plan) Object.assign(info, plan.info);
+    squeezed = Object.values(info).some(i => i.e > 0.2);
+    const to = phase === 'guide' ? V() : plan ? plan.home : V(0, -1, -2.6);
+    if (plan && phase === 'live') origin.lerp(to, 1 - Math.exp(-dt * 40)); else origin.lerp(to, 1 - Math.exp(-dt * 6));
+    const lost = on.length === 2 && ['right', 'left'].find(s => cam.lost(s, now));
+    $('dots').textContent = lost ? `暫時看不到${lost === 'right' ? '右' : '左'}手，先用另一隻手帶` : on.length === 2 ? '雙手都看到了' : on.length ? '只看到一隻手' : '沒看到手';
+  }
+
+  // contact: hold fingertips on the solid shell, then solve the finger to match
+  const tips = [], caps = [], pads = [], thumbs = [], solid = !turning() && (mode === 'pointer' || phase === 'live'); // corners swing past the fingers while it turns
+  ['right', 'left'].forEach((s, h) => {
+    const H = model(s), on = !!info[s] && H.group.visible, press = on ? info[s].press : [];
+    for (let k = 0; k < 5; k++) tips.push(on && solid && (mode === 'pointer' || k < 2) ? { p: H.tip(k).sub(origin).toArray(), r: k ? 0.62 : 0.74, press: press.includes(k), deep: mode === 'camera' && press.includes(k) ? info[s].deep : 0, limit: mode === 'camera' ? 1.35 : 0.8, force: mode === 'camera' ? 1 : 1.5 } : null);
+    if (!on) return;
+    if (last) for (let k = 0; k < 5; k++) { const o = last.offs[h * 5 + k]; if (o && Math.hypot(...o) > 0.01) { const to = H.J[k * 4 + 4].clone().add(V(...o)); if (mode === 'camera' && k < 2) H.bend(k, to); else H.reach(k, to, 4); } }
+    for (const k of press) thumbs.push(H.J[k * 4 + 3], H.J[k * 4 + 4]);
+    H.commit(); if (solid) H.capsules(caps, origin, info[s].stick, mode === 'camera' ? 2 : 5); if (solid && mode === 'camera') { const ax = V(0, 0, info[s].deep / 2), up = info[s].dir, c = V(0, 0, -info[s].deep / 2); H.pads(caps, origin.clone().sub(c), [[0, up.clone().negate(), ax, 0.74, info[s].hold[0]], [1, up, ax, 0.62, info[s].hold[1]]], info[s].pull, info[s].mid); pads.push(caps.slice(-20)); }
+    if (solid && mode === 'pointer') H.pads(caps, origin, [[0, V(0, 0, 1), V(0, 0.5, 0), 0.74]], 0);
+  });
+  // side by side, the two hands press as one broad surface, so no ridge is left standing between them
+  if (pads.length > 1 && long < 0.5) for (const d of [0, 10]) for (const t of [0, 0.33, 0.67, 1]) {
+    for (const p of pads) for (let k = 0; k < 4; k++) caps.push(p[d + k] + (p[d + 4 + k] - p[d + k]) * t);
+    caps.push(0, 0);
+  }
+  S.block.position.copy(origin); if (last) S.block.quaternion.fromArray(last.turn); else S.block.quaternion.copy(turnQ);
+  if (!busy) {
+    busy = true;
+    sim.postMessage({ type: 'frame', epoch, dt: pendingDt, origin: origin.toArray(), turn: turnQ.toArray(), pull, fold: turning(), rays, key, rub: Object.values(info).reduce((a, i) => Math.max(a, i.rub || 0), 0), plate: PLATE, tips, colliders: new Float32Array(caps) }); pendingDt = 0;
+  }
+  S.contact(thumbs); S.render();
+}
+requestAnimationFrame(loop);
+
+// ---------- camera ----------
+let tracker, stream, video = $('video'), tracking = false;
+function startTracker() {
+  return tracker ||= new Promise((ok, fail) => {
+    const w = new Worker(new URL('./tracker.worker.js', import.meta.url), { type: 'module' });
+    w.onerror = e => fail(new Error(e.message || '手部辨識載入失敗'));
+    w.onmessage = ({ data }) => {
+      if (data.type === 'ready') { stats.delegate = data.delegate; ok(w); } else if (data.type === 'error') fail(new Error(data.message));
+      else {
+        tracking = false; send(); // a newer camera frame may be waiting already
+        const n = performance.now(), since = Math.min(n - (stats.at || 0), 2000), k = 1 - Math.exp(-since / 1000); stats.at = n; // averaged over about a second
+        stats.track += (data.ms - stats.track) * k; stats.gap += (since - stats.gap) * k; stats.rate = 1000 / stats.gap; stats.delay += (n - data.time - stats.delay) * k;
+        cam.feed(data, n); drawPreview(data); if (mode === 'camera' && document.visibilityState === 'visible' && pace.reading(data.ms, n)) S.setBudget(pace.px);
+      }
+    };
+    w.postMessage({ type: 'init', base: new URL(`${import.meta.env.BASE_URL}mediapipe`, location.href).href });
+  });
+}
+// Read the newest camera frame as soon as the last one is done; frames that arrive in between are skipped.
+// No more than about 20 a second: more would only heat the machine, and a hot laptop slows everything down.
+const LEAST = 45; let shot = 0, sent = 0, stamp = 0, began = 0, later = 0; // when the newest frame was taken, and the last one sent
+const nextFrame = () => video.requestVideoFrameCallback ? video.requestVideoFrameCallback(pump) : setTimeout(pump, 33);
+function pump(now = performance.now(), meta) {
+  if (!stream) return;
+  nextFrame(); const t = performance.now(), c = meta?.captureTime; shot = c > t - 300 && c <= t ? c : t; send();
+}
+async function send() {
+  if (!stream || tracking || shot <= sent || video.readyState < 2) return;
+  const wait = began + LEAST - performance.now(); if (wait > 1) { clearTimeout(later); later = setTimeout(send, wait); return; }
+  tracking = true; began = performance.now(); sent = shot; const time = stamp = Math.max(shot, stamp + 1);
+  try { const frame = await createImageBitmap(video); (await tracker).postMessage({ type: 'frame', frame, time }, [frame]); } catch { tracking = false; }
+}
+setInterval(() => { if (mode === 'camera') $('perf').textContent = `辨識每秒 ${Math.round(stats.rate)} 次，延遲 ${Math.round(stats.delay)} 毫秒，畫面每秒 ${Math.round(stats.fps)} 格`; }, 500);
+async function useCamera() {
+  const b = $('camera'); b.disabled = true; b.textContent = '正在準備鏡頭…';
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error(), { name: 'Unsupported' });
+    stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 }, facingMode: 'user' }, audio: false });
+    video.srcObject = stream; await video.play();
+    b.textContent = '正在載入手部辨識…'; await startTracker();
+    mode = 'camera'; document.body.dataset.mode = 'camera'; pace.reset(); S.setBudget(pace.px); await makeGhosts(); enter(); setPhase('guide'); pump();
+  } catch (e) {
+    stopCamera();
+    say({ NotAllowedError: '鏡頭權限被拒絕。請在網址列旁允許鏡頭後再試，或先用滑鼠玩。', NotFoundError: '找不到鏡頭，可以先用滑鼠玩。', NotReadableError: '鏡頭正被其他程式使用，請關閉後再試。', Unsupported: '這個瀏覽器不支援鏡頭，可以先用滑鼠玩。' }[e.name] || `手部辨識載入失敗：${e.message}`);
+  }
+  b.disabled = false; b.textContent = '開啟鏡頭';
+}
+function stopCamera() { stream?.getTracks().forEach(t => t.stop()); stream = null; S.setBudget(2.0e6); mode = 'pointer'; document.body.dataset.mode = 'pointer'; }
+const pc = $('preview').getContext('2d');
+const LINKS = [[1, 2, 3, 4], [5, 6, 7, 8]]; // only the two fingers that matter
+function drawPreview(d) {
+  const c = pc.canvas, w = c.width, h = c.height; pc.setTransform(-1, 0, 0, 1, w, 0); pc.drawImage(video, 0, 0, w, h);
+  pc.strokeStyle = '#fff'; pc.lineWidth = 2; pc.lineJoin = 'round';
+  for (const l of d.image) for (const k of LINKS) { pc.beginPath(); k.forEach((i, n) => pc[n ? 'lineTo' : 'moveTo'](l[i].x * w, l[i].y * h)); pc.stroke(); }
+  pc.fillStyle = '#8fe0a4'; for (const l of d.image) for (const i of [4, 8]) { pc.beginPath(); pc.arc(l[i].x * w, l[i].y * h, 6, 0, 7); pc.fill(); }
+}
+
+// ---------- interface ----------
+function say(text) { const n = $('note'); n.textContent = text; n.hidden = false; clearTimeout(say.t); say.t = setTimeout(() => { n.hidden = true; }, 7000); }
+function setPhase(p) { phase = p; document.body.dataset.phase = p; alone = 0; if (p === 'guide') { cam.state = null; cam.hint = null; } }
+function startPlay(on) { cam.begin(on); setPhase('live'); $('hint').classList.remove('gone'); $('hint').textContent = '拇指和食指慢慢捏緊'; }
+$('skip').onclick = () => startPlay(['right', 'left'].filter(s => cam.visible(s, performance.now())));
+function enter() {
+  $('note').hidden = true;
+  document.body.classList.add('playing'); $('hint').classList.remove('gone');
+  $('hint').textContent = mode === 'camera' ? '' : '按住往下壓，壓住往外拖會拉長，往中間拖會收回';
+}
+function fresh() { turnQ.identity(); goalQ.identity(); size = HALF; seed++; epoch++; last = null; S.newShell(seed); sim.postMessage({ type: 'reset', seed }); }
+$('camera').onclick = () => { audio.start(); useCamera(); };
+$('mouse').onclick = () => { audio.start(); enter(); };
+$('new').onclick = fresh;
+$('switch').onclick = () => { audio.start(); if (mode === 'camera') { stopCamera(); enter(); } else useCamera(); };
+$('sound').onclick = e => { muted = !muted; audio.start(); audio.mute(muted); e.currentTarget.textContent = muted ? '開啟聲音' : '靜音'; };
+$('stage').addEventListener('pointerdown', () => { audio.start(); if (!document.body.classList.contains('playing')) enter(); });
+$('turn-x').onclick = () => turn(1, 0); $('turn-y').onclick = () => turn(0, 1);
+addEventListener('keydown', e => { const d = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]; if (d && playing() && !e.repeat) { e.preventDefault(); turn(...d); } });
+addEventListener('keydown', e => { if (e.key === 'r' && !e.metaKey && !e.ctrlKey) fresh(); });
+if (import.meta.env.DEV) window.__app = {
+  /** Advance n frames of 1/60 s regardless of tab visibility, waiting for physics each time. */
+  async tick(n) { manual = true; for (let i = 0; i < n; i++) { const t0 = performance.now(); while (busy && performance.now() - t0 < 2000) await new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); }); frame(prev + 1000 / 60); } }, set manual(v) { manual = v; prev = performance.now(); }, S, stats, cam, pace, hands, pointer, origin, startTracker, get last() { return last; }, turn, get size() { return size; }, makeGhosts, setPhase, startPlay, get phase() { return phase; }, setMode(m) { mode = m; document.body.dataset.mode = m; } };

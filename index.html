@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b0d15">
+<title>捏捏樂</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%2310131d'/><rect x='6' y='7' width='20' height='18' rx='7' fill='%23f6f2ea'/></svg>">
+</head>
+<body data-mode="pointer" data-phase="guide">
+<canvas id="stage" aria-label="可以用雙手捏的捏捏樂"></canvas>
+<section id="intro">
+  <h1>捏捏樂</h1>
+  <p>外殼脆，裡面軟。用你的雙手把它捏開。</p>
+  <div class="row"><button id="camera" class="main">開啟鏡頭</button><button id="mouse">用滑鼠玩</button></div>
+  <small>鏡頭畫面只在你的裝置上辨識，不會上傳。建議打開聲音。</small>
+</section>
+<div id="see"><canvas id="preview" width="352" height="264"></canvas><div id="dots" role="status"></div><div id="perf"></div></div>
+<div id="bar" class="row"><button id="turn-x">左右轉</button><button id="turn-y">上下轉</button><button id="new">換一顆</button><button id="switch"></button><button id="sound">靜音</button></div>
+<div id="guide"><p id="guide-text" role="status"></p><div id="guide-track"><div id="guide-bar"></div></div><button id="skip">跳過，直接開始</button></div>
+<p id="hint"></p><p id="note" role="alert" hidden></p>
+<video id="video" playsinline muted hidden></video>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

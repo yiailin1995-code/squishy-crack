@@ -1,0 +1,131 @@
+// The block in the hands: filling, shell and the way fingertips meet them. Runs in a worker; also used by tests.
+import { Shell, rot } from './shell.js';
+import { CELL, CENTER } from './shape.js';
+import { createStretch, MOST } from './stretch.js';
+
+let touching = 0; // seconds since a pressing finger last touched, counting down
+let stir = 0, activity = 0, stirX = 0; // how fast fingers are moving through clay
+let core, shell, sent = false, tips = [], stretch = createStretch();
+export const init = c => { core = c; };
+export function reset(seed) { core.reset(); core.mesh(); activity = touching = 0; stretch = createStretch(); shell = new Shell(core, seed); shell.stretch = stretch; tips = []; sent = false; }
+
+// catch-up rate (1/s) in free air and in clay, and the furthest a fingertip may trail (cm)
+const DRAG = { air: 45, clay: 6, max: 1.7 };
+
+const TOUGH = 6;   // how readily clay follows the hands when pulled (1/s)
+/** Drawing the lump out. want: how far (cm) the hands would like each half to go, or null when they are not pulling. */
+function pull(want, inv, dt, held, fold) {
+  const x = rot(inv, [1, 0, 0]).map(Math.abs), axis = x.indexOf(Math.max(...x)), was = stretch.d;
+  if (want !== null && held) {
+    // a shell that still holds together does not let the clay be drawn out; pulling cracks it open first
+    const most = MOST * Math.min(1, Math.max(0, (shell.brokenCount / shell.edges.length - 0.08) / 0.3));
+    if (stretch.a !== axis && stretch.d > 0.05) { if (want > 0.25) stretch.d *= Math.exp(-dt * 4); } // pulled another way: first that length goes back in
+    else { stretch.a = axis; stretch.d += (Math.min(Math.max(0, want), Math.max(most, was)) - was) * (1 - Math.exp(-dt * TOUGH)); }
+  } else if (held && activity > 0.1) stretch.d *= Math.exp(-dt * 0.35 * Math.min(1, activity)); // kneading works it back into a lump
+  if (fold && stretch.d > 0.8) stretch.d += (0.8 - stretch.d) * (1 - Math.exp(-dt * 9));
+  if (stretch.d < 0.01) stretch.d = 0;
+  if (stretch.d > was) shell.part();
+  return stretch.d - was;
+}
+/** The clay's mesh as it looks drawn out. */
+function drawn(v) {
+  if (!stretch.d || !v) return; const { a } = stretch, b = (a + 1) % 3, c = (a + 2) % 3, p = [0, 0, 0], n = [0, 0, 0];
+  for (let o = 0; o < v.length; o += 10) {
+    for (let i = 0; i < 3; i++) { p[i] = (v[o + i] - CENTER[i]) * CELL; n[i] = v[o + 3 + i]; }
+    const k = stretch.thin(p[a]), m = stretch.normal(p, n);
+    v[o + a] = stretch.along(p[a]) / CELL + CENTER[a]; v[o + b] = p[b] * k / CELL + CENTER[b]; v[o + c] = p[c] * k / CELL + CENTER[c]; v[o + 3] = m[0]; v[o + 4] = m[1]; v[o + 5] = m[2];
+  }
+}
+
+// Pseudo-haptics: a fingertip is held on the solid shell until it pushes hard enough to break through.
+function resist(list, dt) {
+  return list.map((t, i) => {
+    const s = tips[i] || (tips[i] = { off: [0, 0, 0], free: 0, load: 0, at: null });
+    s.free = Math.max(0, s.free - dt); s.load = 0;
+    s.go = (s.go || [0, 0, 0]).map((v, a) => v + ((t && s.was ? (t.p[a] - s.was[a]) / dt : 0) - v) * (1 - Math.exp(-dt * 20))); s.was = t ? t.p.slice() : null;
+    const leaving = n => s.go[0] * n[0] + s.go[1] * n[1] + s.go[2] * n[2] > 1; // cm/s: a finger on its way out breaks nothing
+    // Where the finger first met the shell is where it stays until the shell gives; the push is measured from there.
+    // (Asking for the nearest surface each time goes wrong once the real finger is well inside: another face is nearer.)
+    if (!t || s.free > 0 || (s.hold && (shell.s[s.hold.id].free || shell.cracked && shell.s[s.hold.id].whole < 0.55))) s.hold = null;
+    const within = t && s.at && shell.cracked && (shell.probe(s.at, t.r)?.depth ?? 0) > 0.35; // already through: the shell must not trap it on the way out
+    if (t && s.free <= 0 && !s.hold && !within) { const h = shell.probe(t.p, t.r); if (h && h.depth > 0.04 && !(shell.cracked && leaving(h.n))) s.hold = { id: h.id, n: h.n, q: t.p.map((v, a) => v + h.n[a] * Math.min(0.6, h.depth - 0.04)) }; }
+    if (s.hold) {
+      const { id, n, q } = s.hold, d = t.p.map((v, a) => v - q[a]), over = -(d[0] * n[0] + d[1] * n[1] + d[2] * n[2]), slide = d.map((v, a) => v + n[a] * over);
+      const limit = t.press ? (t.limit || 1.35) * (shell.cracked ? 0.55 : 1) : Infinity; // once cracked it is weaker
+      // how far (cm) the real finger must push past the shell before it gives
+      s.hold.from ??= over;
+      if (over < 0) s.hold = null;
+      else {
+        s.load = t.press ? Math.min(1, over / limit) : 0; if (t.press) { touching = 0.3; shell.lean(q.map((v, a) => v - n[a] * t.r), s.load); }
+        s.lean = over > limit && over > s.hold.from + 0.2 && !leaving(n) ? (s.lean || 0) + dt : 0; // one bad camera reading is not a push
+        if (s.lean > 0.08) {
+          const g = shell.s[id], e = q.map((v, a) => v - n[a] * t.r - g.p[a]), i = [-g.q[0], -g.q[1], -g.q[2], g.q[3]];
+          shell.impact(id, rot(i, e).map((v, a) => v + g.c[a]), t.force || 1); s.free = 0.45; s.lean = 0; s.hold = null; s.at = q.slice();
+        } else {
+          const grip = Math.max(0, 1 - over * 4), give = Math.min(over, limit) * 0.1; // pressed, it no longer slides about
+          for (let a = 0; a < 3; a++) { const m = slide[a] * grip; q[a] += m; } s.at = q.map((v, a) => v - n[a] * give); s.off = s.at.map((v, a) => v - t.p[a]); return s;
+        }
+      }
+    }
+    if (!t) { s.at = null; s.off = [0, 0, 0]; return s; }
+    if (t.press && shell.cracked && s.at && core.w.density(...s.at.map((v, a) => v / CELL + CENTER[a])) > 0.4) touching = 0.3; // sitting in the clay counts, moving or not
+    if (!s.at || !shell.cracked && s.free <= 0) s.at = t.p.slice();
+    // Clay drag: the fingertip creeps towards where the real finger is, at a speed set by how hard it pushes.
+    const d = t.p.map((v, a) => v - s.at[a]), l = Math.hypot(...d);
+    if (l > 1e-4) {
+      // the whole pad feels for clay, not only the point of the fingertip
+      const back = t.back || [0, 0, 0], den = h => { let m = 0; for (let j = 0; j < (t.back ? 5 : 1); j++) m = Math.max(m, core.w.density(...s.at.map((v, a) => (v + d[a] / l * h + back[a] * j / 4) / CELL + CENTER[a]))); return m; };
+      const ahead = !shell.cracked ? 0 : Math.min(1, Math.max(den(t.r * 0.6), den(t.r + 0.15)) / 2.2); // clay in the way, 0…1
+      if (t.press && ahead > 0.25) touching = 0.3;
+      const rate = DRAG.air + (DRAG.clay - DRAG.air) * Math.sqrt(ahead), k = 1 - Math.exp(-rate * dt);
+      s.at = s.at.map((v, a) => v + d[a] * k);
+      const near = shell.cracked ? Math.max(ahead, 0.7 * Math.min(1, den(-t.r - 0.15) / 2.2)) : 0; // clay peeling off behind the finger sounds too
+      if (near > 0.15) { // averaged as a direction, so back-and-forth tracking jitter cancels out
+        s.vel = (s.vel || [0, 0, 0]).map((v, a) => v + (d[a] * k / dt - v) * (1 - Math.exp(-dt * 14)));
+        stir += Math.max(0, Math.hypot(...s.vel) - 0.7) * near * (t.press ? 1 : 0.5); if (t.press) stirX = s.at[0];
+      } else s.vel = null;
+      const rest = l * (1 - k); if (rest > DRAG.max) s.at = t.p.map((v, a) => v - d[a] / l * DRAG.max);
+    }
+    s.off = s.at.map((v, a) => v - t.p[a]);
+    return s;
+  });
+}
+
+export function frame(m) {
+  const t0 = performance.now(), dt = Math.min(Math.max(m.dt, 1 / 120), 1 / 20), steps = dt > 0.025 ? 2 : 1;
+  // everything below happens in the block's own frame, which may be turned in the hands
+  const T = m.turn, inv = [-T[0], -T[1], -T[2], T[3]]; shell.turn = T;
+  for (const t of m.tips) if (t) { t.w = rot(inv, t.p); t.p = stretch.in(t.w); if (t.deep) t.back = rot(inv, [0, 0, -t.deep]); }
+  for (let o = 0; o < m.colliders.length; o += 10) for (const k of [0, 4]) { const p = stretch.in(rot(inv, [m.colliders[o + k], m.colliders[o + k + 1], m.colliders[o + k + 2]])); m.colliders.set(p, o + k); if (stretch.d) m.colliders[o + k + 3] /= stretch.thin(p[stretch.a]); }
+  shell.events.length = 0; touching = Math.max(0, touching - dt); stir = 0;
+  const load = resist(m.tips, dt), offs = load.map((s, i) => { const t = m.tips[i]; if (!t) return [0, 0, 0]; return stretch.d ? stretch.out(t.p.map((v, a) => v + s.off[a])).map((v, a) => v - t.w[a]) : s.off; });
+  if (m.pull != null && m.pull < stretch.d && shell.cracked && m.tips.some(t => t?.press)) touching = 0.3; // pushing the ends together: the grip is on them even where the middle is thin
+  const drew = pull(m.pull ?? null, inv, dt, touching > 0 && shell.cracked, m.fold);
+  // 1.8 cm/s of finger travel in the filling is steady kneading
+  const want = touching > 0 && shell.cracked ? Math.max(0, stir / 1.8 - 0.15) + (m.rub || 0) + Math.abs(drew) / dt * 0.35 * Math.min(1, Math.abs(drew) / dt / 0.3) : 0; activity += (want - activity) * (1 - Math.exp(-dt * (want > activity ? 40 : 14)));
+  let changed = false;
+  if (shell.cracked) {
+    const c = m.colliders, n = c.length / 10;
+    for (let i = 0; i < n; i++) {
+      const o = i * 10, d = i * 16, at = k => c[o + k] / CELL + CENTER[k % 4];
+      core.C.set([at(0), at(1), at(2), c[o + 3] / CELL, at(4), at(5), at(6), c[o + 7] / CELL], d);
+    }
+    core.w.setColliders(n);
+    changed = core.step(dt, steps);
+  }
+  const mesh = changed || drew || !sent ? core.mesh(!sent) : {}; drawn(mesh.verts); sent = true;
+  const at = m.tips.map((t, i) => t && t.press && tips[i].at ? tips[i].at : null).filter(Boolean);
+  shell.step(dt, m.origin, m.plate, at, activity, touching > 0);
+  const shards = shell.out.slice();
+  // where is the surface now? each ray comes in from 6 cm out; the answer is how far from the block's middle plane it lands
+  const hits = !shell.cracked ? null : (m.rays || []).map(r => {
+    const o = rot(inv, r.o), d = rot(inv, r.d);
+    for (let t = stretch.d ? 7.5 : 6; t > -2; t -= 0.12) if (core.w.density(...stretch.in(o.map((v, a) => v + d[a] * t)).map((v, a) => v / CELL + CENTER[a])) > 1.25) return t;
+    return null;
+  });
+  return {
+    hits, key: m.key,
+    type: 'frame', epoch: m.epoch, ...mesh, shards, events: touching > 0 ? shell.events.slice(0, 24) : shell.events.filter(e => e.tick), origin: m.origin, cracked: shell.cracked,
+    broken: shell.brokenCount / shell.edges.length, touch: touching > 0, activity, stirX, turn: T, offs: offs.map(o => rot(T, o)), pulled: stretch.d, across: rot(T, [0, 1, 2].map(i => +(i === stretch.a))).map(Math.abs)[0] > 0.7, load: load.map(s => s.load), ms: performance.now() - t0,
+  };
+}
