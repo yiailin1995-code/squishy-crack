@@ -13,8 +13,10 @@ import { createPointer, createCameraHands, startPose } from './controls.js';
 const $ = id => document.getElementById(id), V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const S = createScene($('stage')), LITE = import.meta.env.MODE === 'artifact', audio = createAudio(import.meta.env.BASE_URL), pointer = createPointer($('stage'), S.camera), cam = createCameraHands(), pace = createPace();
 const sim = new Worker(new URL('./sim.worker.js', import.meta.url), { type: 'module' });
-let mode = 'pointer', seed = 1, busy = true, last = null, pendingDt = 0, epoch = 0, muted = false, kind = 'classic';
+let mode = 'pointer', seed = 1, busy = true, failed = null, last = null, pendingDt = 0, epoch = 0, muted = false, kind = 'classic';
 const TOUCH = matchMedia('(pointer: coarse)').matches, clip = createRecorder($('stage')); let calm = false, calmTime = 0, mood = 0;
+// Listen from the start: the worker is often up before the hands have loaded (the await below), and a message nobody listens for is lost.
+sim.onmessage = ({ data }) => { if (data.type === 'ready') busy = false; }; sim.onerror = e => { failed = e; };
 const origin = V(), stats = { sim: 0, track: 0, fps: 60, rate: 0, gap: 100, delay: 80 };
 
 Object.assign(built, models);
@@ -35,7 +37,7 @@ async function makeGhosts() {
 }
 const GUIDE = { none: '舉起手，讓鏡頭看到拇指和食指', turn: '轉一下手，讓鏡頭同時看到兩個指尖', wide: '拇指和食指張開一點', solo: '很好，另一隻手也可以一起來', hold: '很好，保持一下' };
 
-sim.onerror = e => say(`模擬啟動失敗：${e.message || '請重新整理'}`);
+sim.onerror = e => say(`模擬啟動失敗：${e.message || '請重新整理'}`); if (failed) sim.onerror(failed);
 sim.onmessage = ({ data }) => {
   if (data.type === 'ready') { busy = false; return; }
   busy = false; if (data.epoch !== undefined && data.epoch !== epoch) return;
