@@ -1,9 +1,9 @@
 // Brittle shell: a thin skin pre-cut into Voronoi shards. Connected shards move as one rigid plate;
 // bonds snap when a finger breaks through or when the filling underneath bends too far.
-import { HALF, CELL, CENTER, normalAt, onSurface, rng, sdf } from './shape.js';
+import { KINDS } from './kinds.js';
+import { CELL, CENTER, rng } from './shape.js';
 
 export const SHARDS = 78;
-const THICK = 0.075; // cm
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const len = a => Math.hypot(a[0], a[1], a[2]);
@@ -15,7 +15,7 @@ const qmul = (a, b) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a
 const qnorm = q => { const l = Math.hypot(...q) || 1; return q.map(v => v / l); };
 
 /** Cut the surface into shards. Pure geometry: shared by the worker (physics) and the page (rendering). */
-export function buildShell(seed = 1, withMesh = true) {
+export function buildShell(seed = 1, withMesh = true, { thick: THICK, shape: { half: HALF, normalAt, onSurface } } = KINDS.classic) {
   const R = rng(seed);
   // seeds: best-candidate sampling, with uneven spacing so shard sizes vary
   const seeds = [];
@@ -43,8 +43,11 @@ export function buildShell(seed = 1, withMesh = true) {
   }
   // brittle skin does not break along ruler lines: bend every cut sideways, the same way on both sides of it
   const ph = [R() * 6, R() * 6, R() * 6], rag = p => { const w = [0, 1, 2].map(k => { const a = p[(k + 1) % 3], b = p[(k + 2) % 3]; return 0.075 * Math.sin(a * 4.3 + b * 2.9 + ph[k]) + 0.018 * Math.sin(a * 9.7 - b * 8.1 + ph[k] * 2); }); return onSurface([p[0] + w[0], p[1] + w[1], p[2] + w[2]]); };
-  const pos = [], nrm = [], shard = [], side = [], bonds = new Map();
-  const put = (p, n, s, k) => { pos.push(p[0], p[1], p[2]); nrm.push(n[0], n[1], n[2]); shard.push(s); side.push(k); };
+  const pos = [], nrm = [], shard = [], side = [], rim = [], bonds = new Map();
+  const put = (p, n, s, k) => {
+    pos.push(p[0], p[1], p[2]); nrm.push(n[0], n[1], n[2]); shard.push(s); side.push(k); if (k) { rim.push(0); return; }
+    let m = 9; const S = seeds[s]; for (const o of near[s].slice(0, 9)) { const O = seeds[o], g = sub(O, S); m = Math.min(m, dot(g, [(O[0] + S[0]) / 2 - p[0], (O[1] + S[1]) / 2 - p[1], (O[2] + S[2]) / 2 - p[2]]) / len(g)); } rim.push(Math.max(0, m)); // cm to the nearest crack
+  };
   const inner = p => { const n = normalAt(...p); return [p[0] - n[0] * THICK, p[1] - n[1] * THICK, p[2] - n[2] * THICK]; };
   for (let s = 0; s < SHARDS; s++) {
     const S = seeds[s];
@@ -84,7 +87,7 @@ export function buildShell(seed = 1, withMesh = true) {
     }
   }
   const edges = [...bonds.values()].filter(e => e.len > 0.04).map(e => ({ ...e, mid: e.mid.map(v => v / e.len) }));
-  return { seeds, edges, pos: new Float32Array(pos), nrm: new Float32Array(nrm), shard: new Float32Array(shard), side: new Float32Array(side) };
+  return { seeds, edges, pos: new Float32Array(pos), nrm: new Float32Array(nrm), shard: new Float32Array(shard), side: new Float32Array(side), rim: new Float32Array(rim) };
 }
 
 // Breaking in stages: a push opens a small patch; from there cracks creep outwards, and only as fast as the fingers work.
@@ -96,17 +99,18 @@ const LIP = 0.3;                 // cm the broken rim of a large piece stands up
 const SLIT = 0.05;               // cm each side of a crack draws back
 const CREEP = [3, 18];           // bonds a second that give while pressing still, and while kneading hard
 const BEAR = 0.55;               // cm a finger leans past an unbroken piece before its bonds start to go
+export const AWAY = 400;         // cm
 const NEAR = 2.3;                // cm from a pressing fingertip that cracks creep easily; further off takes much more bending
 
 export class Shell {
-  constructor(core, seed) {
-    this.core = core; this.R = rng(seed * 77 + 5);
-    const g = buildShell(seed, false);
+  constructor(core, seed, kind = KINDS.classic) {
+    this.core = core; this.k = kind; this.R = rng(seed * 77 + 5);
+    const g = buildShell(seed, false, kind);
     // shards belong to larger plates; bonds inside a plate are much tougher, so big pieces survive
-    const hubs = g.seeds.filter(() => this.R() < 0.24), plateOf = c => { let b = 0, m = 1e9; hubs.forEach((h, i) => { const d = len(sub(h, c)); if (d < m) { m = d; b = i; } }); return b; };
+    const hubs = g.seeds.filter(() => this.R() < kind.plates), plateOf = c => { let b = 0, m = 1e9; hubs.forEach((h, i) => { const d = len(sub(h, c)); if (d < m) { m = d; b = i; } }); return b; };
     const pl = g.seeds.map(plateOf);
     this.edges = g.edges.map(e => { const same = pl[e.a] === pl[e.b]; return { ...e, same, broken: false, tough: same ? 0.75 + this.R() * 0.8 : 0.26 + this.R() * 0.3 }; });
-    this.s = g.seeds.map(c => ({ c, n: normalAt(...c), links: [], patch: [], comp: 0, q: [0, 0, 0, 1], p: [...c], fq: [0, 0, 0, 1], whole: 1, free: null, buried: 0 }));
+    this.s = g.seeds.map(c => ({ c, n: kind.shape.normalAt(...c), links: [], patch: [], comp: 0, q: [0, 0, 0, 1], p: [...c], fq: [0, 0, 0, 1], whole: 1, free: null, buried: 0, wet: 0 }));
     this.edges.forEach(e => { this.s[e.a].links.push(e); this.s[e.b].links.push(e); });
     const { P, STRIDE, count } = core;
     for (const s of this.s) {
@@ -118,7 +122,11 @@ export class Shell {
     }
     this.turn = [0, 0, 0, 1]; // block frame → world
     this.pending = []; this.pops = []; this.events = []; this.brokenCount = 0; this.time = 0; this.ration = 0;
-    this.out = new Float32Array(SHARDS * 8);
+    this.out = new Float32Array(SHARDS * 12); // position, light · turn · how much yolk has run over it
+    if (kind.bare) { // nothing to break: every piece is put away out of sight, behind the viewer
+      for (const e of this.edges) e.broken = true; this.brokenCount = this.edges.length;
+      for (const s of this.s) { s.p = [0, 0, AWAY]; s.free = { p: [0, 0, AWAY], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], rest: true }; }
+    }
     this.components(); this.stiffen(); this.write();
   }
   get cracked() { return this.brokenCount > 0; }
@@ -160,7 +168,7 @@ export class Shell {
   }
   /** Three long cracks run out from a fingertip, splitting the shell into large pieces. */
   seams(pt, strength) {
-    const n = normalAt(...pt), up = Math.abs(n[0]) < 0.6 ? [1, 0, 0] : [0, 1, 0], cr = (u, v) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const n = this.k.shape.normalAt(...pt), up = Math.abs(n[0]) < 0.6 ? [1, 0, 0] : [0, 1, 0], cr = (u, v) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
     const u = cr(n, up), ul = len(u), U = u.map(v => v / ul), W = cr(n, U), turn = this.R() * 6.283, used = this.cracked ? 0.75 : 1;
     SEAMS.forEach((reach, k) => {
       if (k > 1 && this.cracked) return; // later cracks join those already there
@@ -168,7 +176,7 @@ export class Shell {
       const side = c => { const d = sub(c, pt); return dot(d, m) + 0.28 * Math.sin(dot(d, dir) * 1.9 + ph) - 0.28 * Math.sin(ph); };
       for (const e of this.edges) {
         if (e.broken) continue; const d = sub(e.mid, pt), l = len(d); if (l > reach * strength * used || dot(d, dir) < 0 && l > 0.5) continue;
-        if (side(this.s[e.a].c) * side(this.s[e.b].c) < 0) this.pending.push({ e, t: this.time + l / RUN + this.R() * 0.03, energy: 0.8 / (0.8 + l * 0.5) });
+        if (side(this.s[e.a].c) * side(this.s[e.b].c) < 0) this.pending.push({ e, t: this.time + l / (RUN * this.k.run) + this.R() * 0.03, energy: 0.8 / (0.8 + l * 0.5) });
       }
     });
     for (const s of this.s) if (len(sub(s.c, pt)) < 4) s.hit = pt;
@@ -182,7 +190,7 @@ export class Shell {
     const u = t.map(v => v / tl); let ext = 0.5, near = 9; for (const s of m) { ext = Math.max(ext, Math.abs(dot(sub(s.c, mid), u)) + 0.45); for (const q of thumbs) near = Math.min(near, len(sub(q, s.p))); }
     const ease = (v, a, b) => { const x = Math.max(0, Math.min(1, (v - a) / (b - a))); return x * x * (3 - 2 * x); };
     let th = 0, v = 0, worn = 0; for (const s of m) { th += (s.pry || 0) / k; v += (s.pv || 0) / k; s.worn = (s.worn || 0) + dt * 0.22 * Math.min(1, kneading); worn += s.worn / k; }
-    const want = Math.min(0.3, LIP / (2 * ext)) * ease(flat, 0.45, 0.85) * ease(near, 0.7, 1.15) * Math.max(0, 1 - worn) * (k < 4 ? 0.55 : 1);
+    const want = this.k.lip * Math.min(0.3, LIP / (2 * ext)) * ease(flat, 0.45, 0.85) * ease(near, 0.7, 1.15) * Math.max(0, 1 - worn) * (k < 4 ? 0.55 : 1);
     for (let i = 0; i < 2; i++) { v += ((want - th) * 800 - v * 26) * dt / 2; th += v * dt / 2; } // it springs up and settles
     th = Math.max(0, Math.min(0.4, th)); for (const s of m) { s.pry = th; s.pv = v; } if (th < 0.002) return;
     const ax = rot(c.q, [u[1] * n[2] - u[2] * n[1], u[2] * n[0] - u[0] * n[2], u[0] * n[1] - u[1] * n[0]]), sn = Math.sin(th / 2);
@@ -191,7 +199,7 @@ export class Shell {
   /** A fingertip punches through: cracks run outwards from `pt` (block-local cm, rest space of shard `id`). */
   impact(id, pt, strength) {
     const o = this.s[id];
-    const r0 = PATCH * strength;
+    strength *= this.k.patch; const r0 = PATCH * strength;
     this.events.push({ size: 1.4, energy: 1, x: o.p[0], main: true, first: !this.cracked });
     // the pieces right under the thumb shatter and fly off, so the filling shows
     this.s.forEach((s, i) => { const l = len(sub(s.c, pt)); if (!s.free && l < (0.45 + 0.3 * this.R()) * strength) this.pops.push({ i, t: this.time + 0.03 + l * 0.07 + this.R() * 0.12, from: pt }); });
@@ -206,9 +214,9 @@ export class Shell {
   probe(tip, r) {
     let best = null, bd = 1.25;
     if (!this.cracked) { // pristine block: use the exact surface
-      const depth = r - sdf(...tip); if (depth <= 0) return null;
+      const depth = r - this.k.shape.sdf(...tip); if (depth <= 0) return null;
       let id = 0, m = 1e9; this.s.forEach((s, i) => { const d = len(sub(tip, s.p)); if (d < m) { m = d; id = i; } });
-      return { id, n: normalAt(...tip), depth };
+      return { id, n: this.k.shape.normalAt(...tip), depth };
     }
     for (let i = 0; i < SHARDS; i++) {
       const s = this.s[i]; if (s.free || s.whole < 0.55 || this.comps[s.comp].m.length < 3) continue;
@@ -228,8 +236,14 @@ export class Shell {
       if (Math.abs(w.along(p[a]) - w.along(q[a])) - Math.abs(p[a] - q[a]) > 0.12 + 0.2 * e.tough) { this.snap(e, 0.35); this.regroup = true; n++; }
     }
   }
-  step(dt, origin, plate, thumbs = [], kneading = 0, touched = true) {
+  /** ground: how far (0…1) the whole lump has been kneaded through. */
+  step(dt, origin, plate, thumbs = [], kneading = 0, touched = true, ground = 0) {
     this.time += dt; this.dirty = !!this.regroup; this.regroup = false;
+    // sealed in with the filling, the last of the shell is ground into it
+    if (this.k.bag && touched && ground > 0.25) this.s.forEach((s, i) => {
+      s.mixed = Math.min(1.6, (s.mixed || 0) + dt * Math.min(1, kneading) * (0.12 + 0.3 * (i * 7 % 10) / 10));
+      if (s.mixed > 0.5 && s.whole > 0) { const e = s.links.find(e => !e.broken); if (e) this.snap(e, 0.25); }
+    });
     const { P, STRIDE } = this.core;
     this.pending = this.pending.filter(k => { if (k.t > this.time) return true; this.snap(k.e, k.energy); return false; });
     if (!this.cracked) return;
@@ -237,7 +251,7 @@ export class Shell {
       if (k.t > this.time) return true;
       const s = this.s[k.i]; if (s.free) return false;
       for (const e of s.links) this.snap(e, 0.35);
-      this.release(s, origin, plate, sub(s.c, k.from)); return false;
+      if (this.k.bag) s.mixed = 0.35 + 0.3 * this.R(); else this.release(s, origin, plate, sub(s.c, k.from)); return false;
     });
     if (this.dirty) { this.components(); this.stiffen(); }
     // moments of the filling under each shard
@@ -256,7 +270,7 @@ export class Shell {
       for (const i of c.m) { const s = this.s[i], r = rot(c.q, sub(s.rest, X)); s.dev = [s.x[0] - x[0] - r[0], s.x[1] - x[1] - r[1], s.x[2] - x[2] - r[2]]; }
     }
     // it only breaks while something is pressing on it, a few bonds at a time, starting from cracks that are already there
-    this.ration = touched ? Math.min(3, this.ration + dt * (CREEP[0] + (CREEP[1] - CREEP[0]) * Math.min(1, kneading))) : 0;
+    this.ration = touched ? Math.min(3, this.ration + dt * this.k.creep * (CREEP[0] + (CREEP[1] - CREEP[0]) * Math.min(1, kneading))) : 0;
     if (this.ration >= 1) {
       const weak = [], lean = this.core.pressure(SHARDS);
       for (const e of this.edges) {
@@ -288,13 +302,14 @@ export class Shell {
       // the clay under it has turned away: it comes loose from its plate rather than jut out over the edge
       if (c.m.length > 4 && dot(f.n, n) < 0.78) { s.jut = (s.jut || 0) + dt; if (touched && s.jut > 0.1 && this.ration > 0) { this.ration -= 2; for (const e of s.links) if (!e.broken) { e.broken = true; this.brokenCount++; } this.regroup = true; s.jut = 0; } } else s.jut = 0;
       // kneaded for a while, loose pieces are worked into the clay and disappear, soonest under the fingers
-      if (c.m.length < 4 && kneading > 0.05) s.mixed = Math.min(1.6, (s.mixed || 0) + dt * Math.min(1, kneading) * (0.1 + 0.25 * (i * 7 % 10) / 10) * (thumbs.some(t => len(sub(t, s.p)) < 1.7) ? 5 : 1));
-      const want = -0.7 * Math.max(0, (s.mixed || 0) - 0.6) + Math.max(-0.25, Math.min(1.1, over * Math.max(0.5, dot(f.n, base) / (len(base) || 1)) + THICK + 0.02 + 0.04 * (i % 5) / 4));
+      if (c.m.length < 4 && kneading > 0.05) s.mixed = Math.min(1.6, (s.mixed || 0) + dt * Math.min(1, kneading) * (0.1 + 0.25 * (i * 7 % 10) / 10) * (thumbs.some(t => len(sub(t, s.p)) < 1.7) ? 5 : 1) * (this.k.bag ? 2 : 1));
+      const want = -0.7 * Math.max(0, (s.mixed || 0) - 0.6) + Math.max(-0.25, Math.min(1.1, over * Math.max(0.5, dot(f.n, base) / (len(base) || 1)) + (this.k.thick + 0.02 + 0.04 * (i % 5) / 4) * this.k.proud));
       s.lift = (s.lift || 0) + (want - (s.lift || 0)) * (1 - Math.exp(-dt * 20));
       // a single piece with air beneath it sinks until it rests on clay; with none in reach it drops off
-      if (c.m.length < 3 && s.gap > 0) { s.sink = Math.min(0.8, (s.sink || 0) + 3 * dt); if (s.sink >= 0.8 && s.gap > 0.5) { this.release(s, origin, plate, n, 0.15); continue; } }
+      if (c.m.length < 3 && s.gap > 0) { s.sink = Math.min(0.8, (s.sink || 0) + 3 * dt); if (s.sink >= 0.8 && s.gap > 0.5 && !this.k.bag) { this.release(s, origin, plate, n, 0.15); continue; } }
       else if (s.sink && den(0.25) > 1.2) s.sink = Math.max(0, s.sink - 2 * dt);
       const lift = s.lift - (s.sink || 0);
+      if (this.k.ooze && touched && s.whole < 0.98) s.wet = Math.min(1, s.wet + dt * this.k.ooze * (1 - 0.6 * s.whole) * Math.min(1, this.core.yolkAt(base) * 1.6) * (0.6 + kneading) * (0.4 + (i * 13 % 10) / 8));
       const slip = rot(c.q, s.slip); let target = base.map((v, a) => v + n[a] * lift + slip[a]); const old = [...s.p];
       if (c.tip) { const was = target, r = rot(c.tip.q, sub(was, c.tip.at)); target = r.map((v, a) => v + c.tip.at[a]); s.raise = Math.max(0, dot(sub(target, was), n)); } else s.raise = 0;
       for (let a = 0; a < 3; a++) s.p[a] += (target[a] - s.p[a]) * k;
@@ -305,9 +320,9 @@ export class Shell {
       s.q = qnorm(s.q.map((v, a) => v + (cq[a] * d - v) * k));
       s.v = [0, 1, 2].map(a => (s.p[a] - old[a]) / dt);
       // loose flakes rubbed by a thumb come off too
-      if (c.m.length < 3 && thumbs.some(t => len(sub(t, s.p)) < 1.05) && this.R() < dt * 4) { for (const e of s.links) this.snap(e, 0.2); this.release(s, origin, plate, sub(s.p, thumbs[0])); continue; }
+      if (c.m.length < 3 && thumbs.some(t => len(sub(t, s.p)) < 1.05) && this.R() < dt * 4 * this.k.flake) { for (const e of s.links) this.snap(e, 0.2); this.release(s, origin, plate, sub(s.p, thumbs[0])); continue; }
       // small loose flakes thrown about hard enough come off
-      if (c.m.length === 1 && s.whole === 0 && len(s.v) > 9 && this.R() < dt * 1.6 && origin) {
+      if (!this.k.bag && c.m.length === 1 && s.whole === 0 && len(s.v) > 9 && this.R() < dt * 1.6 && origin) {
         const T = this.turn, wp = rot(T, this.stretch ? this.stretch.out(s.p) : s.p), wv = rot(T, n.map((v, a) => v * 9 + s.v[a] * 0.4));
         s.free = { p: wp.map((v, a) => v + origin[a]), q: qmul(T, s.q), v: wv.map((v, a) => v + plate.n[a] * 4), w: [this.R() * 16 - 8, this.R() * 16 - 8, this.R() * 10 - 5], rest: false };
       }
@@ -348,10 +363,10 @@ export class Shell {
     this.s.forEach((s, i) => {
       const n = rot(s.q, s.n), at = k => w.density(CENTER[0] + (s.p[0] + n[0] * k) / CELL, CENTER[1] + (s.p[1] + n[1] * k) / CELL, CENTER[2] + (s.p[2] + n[2] * k) / CELL);
       const ao = s.free ? 1 : 1 - 0.5 * Math.min(1, at(0.5) / 2.5) - 0.35 * Math.min(1, at(1.0) / 2.5);
-      if (!pulled || s.free) { this.out.set([...s.p, ao, ...s.q], i * 8); return; }
+      if (!pulled || s.free) { this.out.set([...s.p, ao, ...s.q, s.wet], i * 12); return; }
       // riding on clay that has been drawn out: move with it and lie along it
       const b = s.p.map((v, k) => v - n[k] * 0.08), m = this.stretch.normal(b, n), o = this.stretch.out(b);
-      this.out.set([...o.map((v, k) => v + m[k] * 0.08), ao, ...qnorm(qmul([n[1] * m[2] - n[2] * m[1], n[2] * m[0] - n[0] * m[2], n[0] * m[1] - n[1] * m[0], 1 + dot(n, m)], s.q))], i * 8);
+      this.out.set([...o.map((v, k) => v + m[k] * 0.08), ao, ...qnorm(qmul([n[1] * m[2] - n[2] * m[1], n[2] * m[0] - n[0] * m[2], n[0] * m[1] - n[1] * m[0], 1 + dot(n, m)], s.q)), s.wet], i * 12);
     });
   }
 }

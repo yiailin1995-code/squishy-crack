@@ -20,7 +20,7 @@ test('squeezed on every face it stays solid, bulges elsewhere, and sounds every 
   };
   const wide = () => { const x = []; for (let i = 0; i < core.count; i++) x.push(core.P[i * core.STRIDE]); x.sort((a, b) => a - b); return (x[x.length * 0.99 | 0] - x[x.length * 0.01 | 0]) / 4; };
   // pieces still on the block with a hollow under them
-  const hollow = () => { let bad = 0, all = 0; for (let i = 0; i < last.shards.length; i += 8) { const p = [...last.shards.slice(i, i + 3)], l = Math.hypot(...p); if (l > 4.6) continue; all++; if (l - core.surface(p).r > 0.6) bad++; } return bad / all; };
+  const hollow = () => { let bad = 0, all = 0; for (let i = 0; i < last.shards.length; i += 12) { const p = [...last.shards.slice(i, i + 3)], l = Math.hypot(...p); if (l > 4.6) continue; all++; if (l - core.surface(p).r > 0.6) bad++; } return bad / all; };
   const r2 = Math.SQRT1_2, log = [];
   for (const [q, h] of [[[0, 0, 0, 1], [2.75, 2.55, 1.85]], [[0, r2, 0, r2], [1.85, 2.55, 2.75]], [[0, 1, 0, 0], [2.75, 2.55, 1.85]], [[r2, 0, 0, r2], [2.75, 1.85, 2.55]]]) {
     turn = q; H = h; face = null; for (let i = 0; i < 10; i++) frame(i < 5 && last ? null : 0);

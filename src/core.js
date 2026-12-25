@@ -1,7 +1,8 @@
 // The filling: one solid lump of clay, described by how far its surface is from the middle in every direction.
 // It cannot be hollow, tear, or be drawn out into strands: from the middle to the surface it is always full.
 // Fingers push the surface in; the same volume comes up again where nothing is pressing, above all through cracks in the shell.
-import { CELL, CENTER, onSurface, rng } from './shape.js';
+import { BLOCK, CELL, CENTER, rng } from './shape.js';
+import { KINDS } from './kinds.js';
 
 export const ISO = 1.25;
 const N = 40;                 // grid squares along each side of the six faces
@@ -10,8 +11,6 @@ const INSET = 0.11;           // cm from the outside of the shell to the filling
 const CORE = 0.95;            // cm: how near the middle a finger's surface gets. The finger stops there, so the clay under it stays as flat as the finger made it
 const MOST = 1.42;            // the furthest a bulge can reach, likewise
 const STEEP = 1.15;           // steepest slope the clay holds (rise over run)
-const PUFF = 0.07;            // foam clay swells a little once the shell no longer holds it in
-const ROUND = 5;              // how much kneading rounds off ridges and fills hollows (passes per frame)
 const FULL = [0.025, 0.07];   // share of the clay squeezed inside with nowhere to go: from here it resists, and here it stops the finger
 const RISE = 0.07;            // cm a point can come up per frame; what finds no room waits inside until the fingers let go
 const CLIFF = 1.7, BUMP = 0.035; // never exceeded, pressed or not: steepest slope, and how far (cm) a point stands out from its neighbours
@@ -45,16 +44,22 @@ export function createCore() {
   const gap = F(); for (let i = 0; i < n; i++) { let g = 9; for (let b = 0; b < 4; b++) { const j = near[i * 4 + b]; g = Math.min(g, Math.hypot(X[i * 3] - X[j * 3], X[i * 3 + 1] - X[j * 3 + 1], X[i * 3 + 2] - X[j * 3 + 2])); } gap[i] = g; }
 
   // ---------- state ----------
-  const r = F(), r0 = F(), load = F(), tmp = F(), open = F(), held = new Uint8Array(n), worked = F(), accept = F().fill(1), give = F().fill(9), ask = F(), rough = F(), normal = new Float32Array(n * 3), rest = new Float32Array(n * 3);
+  const r = F(), r0 = F(), load = F(), tmp = F(), open = F(), held = new Uint8Array(n), worked = F(), accept = F().fill(1), vel = F(), give = F().fill(9), ask = F(), rough = F(), yolk = F(), soft = F(), normal = new Float32Array(n * 3), rest = new Float32Array(n * 3);
   const C = new Float32Array(64 * 16); let packed = 0, ncol = 0, moved = true, calm = false, puffed = 0, broken = 0, owner = null, second = null, rim = null;
   const R = rng(9), waves = Array.from({ length: 22 }, (_, i) => { const k = 1.6 + i * 0.27, d = [R() - 0.5, R() - 0.5, R() - 0.5], l = Math.hypot(...d); return [...d.map(v => v / l * k), R() * 7, 1 / Math.sqrt(k)]; });
-  for (let i = 0; i < n; i++) {
-    const s = onSurface([X[i * 3], X[i * 3 + 1], X[i * 3 + 2]]), l = Math.hypot(...s); r0[i] = l - INSET;
-    let h = 0; for (const w of waves) h += w[4] * Math.sin(s[0] * w[0] + s[1] * w[1] + s[2] * w[2] + w[3]);
-    rough[i] = 0.5 - Math.abs(h) * 0.45; for (let a = 0; a < 3; a++) rest[i * 3 + a] = s[a] / CELL; // soft creases between rounded folds
+  let form = null, slack = null, total = 0;
+  /** Fill a toy of this shape. flat: half sizes of what it slumps into, if not a ball. */
+  function mould(shape, flat) {
+    form = shape; slack = flat;
+    for (let i = 0; i < n; i++) {
+      const s = shape.onSurface([X[i * 3], X[i * 3 + 1], X[i * 3 + 2]]), l = Math.hypot(...s); r0[i] = l - INSET;
+      let h = 0; for (const w of waves) h += w[4] * Math.sin(s[0] * w[0] + s[1] * w[1] + s[2] * w[2] + w[3]);
+      rough[i] = 0.5 - Math.abs(h) * 0.45; for (let a = 0; a < 3; a++) rest[i * 3 + a] = s[a] / CELL; // soft creases between rounded folds
+    }
+    const ball = r0.reduce((a, v) => a + v, 0) / n; total = 0;
+    for (let i = 0; i < n; i++) { soft[i] = flat ? 1 / Math.hypot(X[i * 3] / flat[0], X[i * 3 + 1] / flat[1], X[i * 3 + 2] / flat[2]) - INSET : ball + (r0[i] - ball) * 0.45; total += area[i] * r0[i] ** 3 / 3; } // soft: where kneading tends, between the toy's own shape and a ball
   }
-  const soft = F(), ball = r0.reduce((a, v) => a + v, 0) / n; for (let i = 0; i < n; i++) soft[i] = ball + (r0[i] - ball) * 0.45; // where kneading tends: between the block and a ball
-  const total = (() => { let s = 0; for (let i = 0; i < n; i++) s += area[i] * r0[i] ** 3 / 3; return s; })();
+  mould(BLOCK, null);
 
   // ---------- markers: bits of clay just under the surface that the shell rides on ----------
   const marks = []; for (let i = 0; i < n; i += 5) for (const f of [0.82, 0.93]) marks.push([i, f]);
@@ -66,8 +71,9 @@ export function createCore() {
     return (F[grid[g]] * (1 - t) + F[grid[g + 1]] * t) * (1 - s) + (F[grid[g + N + 1]] * (1 - t) + F[grid[g + N + 2]] * t) * s;
   };
   const place = () => { for (let k = 0; k < count; k++) { const x = D[k * 3], y = D[k * 3 + 1], z = D[k * 3 + 2], l = radius(x, y, z) * marks[k][1] / CELL; P[k * STRIDE] = CENTER[0] + x * l; P[k * STRIDE + 1] = CENTER[1] + y * l; P[k * STRIDE + 2] = CENTER[2] + z * l; } };
-  function reset() {
-    r.set(r0); load.fill(0); held.fill(0); worked.fill(0); accept.fill(1); give.fill(9); ask.fill(0); ncol = 0; packed = 0; calm = false; puffed = 0; broken = 0;
+  let K = KINDS.classic; // K.puff: foam clay swells a little once the shell no longer holds it in · K.round: passes a frame that round off ridges
+  function reset(kind = KINDS.classic) {
+    K = kind; if (K.shape !== form || K.flat !== slack) mould(K.shape, K.flat); yolk.fill(0); self.heal = 0; vel.fill(0); r.set(r0); load.fill(0); held.fill(0); worked.fill(0); accept.fill(1); give.fill(9); ask.fill(0); ncol = 0; packed = 0; calm = false; puffed = 0; broken = 0;
     marks.forEach(([i], k) => { for (let a = 0; a < 3; a++) D[k * 3 + a] = X[i * 3 + a]; }); P.fill(0); place();
     for (let k = 0; k < count; k++) for (let a = 0; a < 3; a++) P[k * STRIDE + 28 + a] = P[k * STRIDE + a] - CENTER[a];
   }
@@ -110,17 +116,18 @@ export function createCore() {
       let stay = 0, room = 0;
       for (let i = 0; i < n; i++) {
         const w = open[i] * accept[i] * Math.min(1, Math.max(0, (r0[i] * MOST - r[i]) / 0.6)), give = Math.min(load[i] * Math.min(0.9, TAKE * w), RISE * area[i] * r[i] * r[i]); tmp[i] = w * area[i] * r[i] * r[i]; room += tmp[i];
-        load[i] -= give; stay += load[i]; if (give > 0) r[i] += give / (area[i] * r[i] * r[i]);
+        load[i] -= give; stay += load[i]; if (give > 0) { const up = give / (area[i] * r[i] * r[i]); r[i] += up; if (K.yolk) yolk[i] = Math.min(1, yolk[i] + up * K.yolk); }
       }
       // pressure reaches the whole lump: part of what is left comes up everywhere at once
       if (room > 0 && stay > 0) { const up = Math.min(stay * 0.12 / room, RISE / 2), keep = 1 - up * room / stay; for (let i = 0; i < n; i++) { load[i] *= keep; if (tmp[i] > 0) r[i] += up * tmp[i] / (area[i] * r[i] * r[i]); } }
     }
     // being worked, clay rounds itself: ridges go down and hollows fill, volume for volume. Left alone it keeps its shape.
     const busy = Math.min(1, sum / total * 60);
-    if (busy > 0.02) for (let it = 0; it < ROUND; it++) {
+    if (busy > 0.02) for (let it = 0; it < K.round; it++) {
       for (let i = 0; i < n; i++) tmp[i] = r[i] - soft[i];
       const k = 0.2 * busy; for (let e = 0; e < ne; e++) { const i = edge[e * 2], j = edge[e * 2 + 1], v = (tmp[i] - tmp[j]) * k, p = area[i], q = area[j]; if (p < q) { r[i] -= v; r[j] += v * p / q; } else { r[i] -= v * q / p; r[j] += v; } }
     }
+    if (K.sag && busy > 0.02) { const k = K.sag / 60 * busy; for (let i = 0; i < n; i++) if (!held[i]) r[i] += (soft[i] - r[i]) * k; } // pressed, it spreads; settle() keeps the volume
     // too steep: the edge slumps, whoever is pressing; stops by itself once the slope holds
     for (let it = 0; it < 3; it++) for (let i = 0; i < n; i++) for (let k = i * 4, end = k + 4; k < end; k++) {
       const j = near[k], a = r[i], b = r[j], rise = a - b; if (rise <= 0) continue;
@@ -147,11 +154,21 @@ export function createCore() {
     if (inside + lack >= 0) { const k = inside > 1e-6 ? (inside + lack) / inside : 0; if (k) for (let i = 0; i < n; i++) load[i] = Math.max(0, load[i] * k); else for (let i = 0; i < n; i++) load[i] = (inside + lack) * area[i] / 12.5; }
     else { load.fill(0); const k = Math.cbrt(total * (1 + puffed) / have); for (let i = 0; i < n; i++) r[i] *= k; } // a touch too big: shrink evenly
   }
+  /** Fillings that do not keep a dent: jelly springs back and shakes, dough creeps back. Volume is put right in settle(). */
+  function spring(dt) {
+    const rate = Math.max(K.back, self.heal); if (!K.wobble && !rate) return;
+    let busy = false; for (let i = 0; i < n && !busy; i++) busy = held[i] === 1; const ease = busy ? 0.12 : 1; let far = 0;
+    if (K.wobble) { const h = dt / 4, w2 = K.wobble ** 2 * ease; for (let i = 0; i < n; i++) { if (held[i]) { vel[i] = 0; continue; } const was = r[i]; for (let s = 0; s < 4; s++) { vel[i] += ((r0[i] - r[i]) * w2 - vel[i] * 5) * h; r[i] += vel[i] * h; } r[i] = Math.max(CORE * 0.9, Math.min(r0[i] * MOST, r[i])); far = Math.max(far, Math.abs(r[i] - was)); } }
+    else { const k = 1 - Math.exp(-dt * rate * ease); for (let i = 0; i < n; i++) if (!held[i]) { const d = (r0[i] - r[i]) * k; r[i] += d; far = Math.max(far, Math.abs(d)); } }
+    if (far > 3e-4) moved = true;
+  }
   const nearest = (x, y, z) => { const ax = Math.abs(x), ay = Math.abs(y), az = Math.abs(z), a = ax >= ay && ax >= az ? 0 : ay >= az ? 1 : 2, m = a === 0 ? x : a === 1 ? y : z, w = 1 / Math.abs(m), q = v => Math.min(N, Math.max(0, Math.round((Math.atan(v * w) * 4 / Math.PI + 1) * N / 2))); return grid[((a * 2 + (m > 0 ? 1 : 0)) * (N + 1) + q(a === 0 ? y : a === 1 ? z : x)) * (N + 1) + q(a === 0 ? z : a === 1 ? x : y)]; };
 
-  reset();
   const self = {
-    P, C, STRIDE, count, reset, total,
+    heal: 0, // 1/s: in the calm mode every filling slowly takes its shape again
+    P, C, STRIDE, count, reset, get total() { return total; },
+    /** How much of what lies at the surface in direction p is yolk, 0…1; and the same for every vertex of the mesh. */
+    yolkAt: p => radius(p[0], p[1], p[2], yolk), get yolk() { return K.yolk ? yolk : null; },
     w: {
       setColliders(c) { ncol = Math.min(64, c); },
       /** Around 2.5 deep inside, 1.25 at the surface, 0 a little way out. Cell coordinates. */
@@ -180,15 +197,15 @@ export function createCore() {
     /** Returns false when nothing moved, so that clay left alone costs next to nothing.
         times: how many 1/60 s steps of flowing to take, when pictures are drawn less often */
     step(dt, times = 1) {
-      const swell = Math.min(PUFF * Math.min(1, broken * 2), puffed + dt * 0.12) - puffed;
+      const swell = Math.min(K.puff * Math.min(1, broken * 2), puffed + dt * 0.12) - puffed;
       if (swell > 0) { puffed += swell; let s = 0; for (let i = 0; i < n; i++) s += accept[i] * area[i]; for (let i = 0; i < n; i++) load[i] += swell * total * accept[i] * area[i] / s; }
-      moved = swell > 0; press(); if (calm && !moved) return false;
+      moved = swell > 0; press(); spring(dt); if (calm && !moved) return false;
       for (let k = 0; k < times; k++) { flow(); tame(); } settle(); place();
       let inside = 0; for (let i = 0; i < n; i++) inside += load[i]; packed = inside / total; calm = !moved && inside < total * 2e-4; return true;
     },
     mesh(first = true) {
       const verts = new Float32Array(n * 10), pos = new Float32Array(n * 3), k1 = 1 / CELL;
-      for (let i = 0; i < n; i++) { const l = r[i] + /* creases fade where the clay is pressed thin */ worked[i] * rough[i] * 0.1 * Math.min(1, r[i] / r0[i]) ** 3; pos[i * 3] = X[i * 3] * l; pos[i * 3 + 1] = X[i * 3 + 1] * l; pos[i * 3 + 2] = X[i * 3 + 2] * l; }
+      for (let i = 0; i < n; i++) { const l = r[i] + /* creases fade where the clay is pressed thin */ worked[i] * rough[i] * 0.1 * K.crease * Math.min(1, r[i] / r0[i]) ** 3; pos[i * 3] = X[i * 3] * l; pos[i * 3 + 1] = X[i * 3 + 1] * l; pos[i * 3 + 2] = X[i * 3 + 2] * l; }
       normal.fill(0);
       for (let t = 0; t < tris.length; t += 3) {
         const a = tris[t] * 3, b = tris[t + 1] * 3, c = tris[t + 2] * 3, ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2], vx = pos[c] - pos[a], vy = pos[c + 1] - pos[a + 1], vz = pos[c + 2] - pos[a + 2], x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
@@ -203,5 +220,5 @@ export function createCore() {
       return first ? { verts, index: tris.slice() } : { verts };
     },
   };
-  return self;
+  reset(); return self;
 }

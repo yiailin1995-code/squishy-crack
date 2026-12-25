@@ -2,15 +2,17 @@
 import { Shell, rot } from './shell.js';
 import { CELL, CENTER } from './shape.js';
 import { createStretch, MOST } from './stretch.js';
+import { KINDS } from './kinds.js';
 
 let touching = 0; // seconds since a pressing finger last touched, counting down
+let mixed = 0; // 0 untouched … 1 kneaded into one colour
 let stir = 0, activity = 0, stirX = 0; // how fast fingers are moving through clay
-let core, shell, sent = false, tips = [], stretch = createStretch();
+let core, shell, sent = false, tips = [], stretch = createStretch(), K = KINDS.classic;
 export const init = c => { core = c; };
-export function reset(seed) { core.reset(); core.mesh(); activity = touching = 0; stretch = createStretch(); shell = new Shell(core, seed); shell.stretch = stretch; tips = []; sent = false; }
+export function reset(seed, kind = 'classic') { K = KINDS[kind]; core.reset(K); core.mesh(); activity = touching = mixed = 0; stretch = createStretch(); shell = new Shell(core, seed, K); shell.stretch = stretch; tips = []; sent = false; }
 
 // catch-up rate (1/s) in free air and in clay, and the furthest a fingertip may trail (cm)
-const DRAG = { air: 45, clay: 6, max: 1.7 };
+const DRAG = { air: 45, max: 1.7 }; // in clay: K.drag
 
 const TOUGH = 6;   // how readily clay follows the hands when pulled (1/s)
 /** Drawing the lump out. want: how far (cm) the hands would like each half to go, or null when they are not pulling. */
@@ -18,10 +20,11 @@ function pull(want, inv, dt, held, fold) {
   const x = rot(inv, [1, 0, 0]).map(Math.abs), axis = x.indexOf(Math.max(...x)), was = stretch.d;
   if (want !== null && held) {
     // a shell that still holds together does not let the clay be drawn out; pulling cracks it open first
-    const most = MOST * Math.min(1, Math.max(0, (shell.brokenCount / shell.edges.length - 0.08) / 0.3));
+    const most = MOST * K.pull * Math.min(1, Math.max(0, (shell.brokenCount / shell.edges.length - 0.08) / 0.3));
     if (stretch.a !== axis && stretch.d > 0.05) { if (want > 0.25) stretch.d *= Math.exp(-dt * 4); } // pulled another way: first that length goes back in
     else { stretch.a = axis; stretch.d += (Math.min(Math.max(0, want), Math.max(most, was)) - was) * (1 - Math.exp(-dt * TOUGH)); }
   } else if (held && activity > 0.1) stretch.d *= Math.exp(-dt * 0.35 * Math.min(1, activity)); // kneading works it back into a lump
+  if (K.recoil && !(want !== null && held)) stretch.d *= Math.exp(-dt * K.recoil);
   if (fold && stretch.d > 0.8) stretch.d += (0.8 - stretch.d) * (1 - Math.exp(-dt * 9));
   if (stretch.d < 0.01) stretch.d = 0;
   if (stretch.d > was) shell.part();
@@ -51,7 +54,7 @@ function resist(list, dt) {
     if (t && s.free <= 0 && !s.hold && !within) { const h = shell.probe(t.p, t.r); if (h && h.depth > 0.04 && !(shell.cracked && leaving(h.n))) s.hold = { id: h.id, n: h.n, q: t.p.map((v, a) => v + h.n[a] * Math.min(0.6, h.depth - 0.04)) }; }
     if (s.hold) {
       const { id, n, q } = s.hold, d = t.p.map((v, a) => v - q[a]), over = -(d[0] * n[0] + d[1] * n[1] + d[2] * n[2]), slide = d.map((v, a) => v + n[a] * over);
-      const limit = t.press ? (t.limit || 1.35) * (shell.cracked ? 0.55 : 1) : Infinity; // once cracked it is weaker
+      const limit = t.press ? (t.limit || 1.35) * K.tough * (shell.cracked ? 0.55 : 1) : Infinity; // once cracked it is weaker
       // how far (cm) the real finger must push past the shell before it gives
       s.hold.from ??= over;
       if (over < 0) s.hold = null;
@@ -77,7 +80,7 @@ function resist(list, dt) {
       const back = t.back || [0, 0, 0], den = h => { let m = 0; for (let j = 0; j < (t.back ? 5 : 1); j++) m = Math.max(m, core.w.density(...s.at.map((v, a) => (v + d[a] / l * h + back[a] * j / 4) / CELL + CENTER[a]))); return m; };
       const ahead = !shell.cracked ? 0 : Math.min(1, Math.max(den(t.r * 0.6), den(t.r + 0.15)) / 2.2); // clay in the way, 0…1
       if (t.press && ahead > 0.25) touching = 0.3;
-      const rate = DRAG.air + (DRAG.clay - DRAG.air) * Math.sqrt(ahead), k = 1 - Math.exp(-rate * dt);
+      const rate = DRAG.air + (K.drag - DRAG.air) * Math.sqrt(ahead), k = 1 - Math.exp(-rate * dt);
       s.at = s.at.map((v, a) => v + d[a] * k);
       const near = shell.cracked ? Math.max(ahead, 0.7 * Math.min(1, den(-t.r - 0.15) / 2.2)) : 0; // clay peeling off behind the finger sounds too
       if (near > 0.15) { // averaged as a direction, so back-and-forth tracking jitter cancels out
@@ -92,7 +95,7 @@ function resist(list, dt) {
 }
 
 export function frame(m) {
-  const t0 = performance.now(), dt = Math.min(Math.max(m.dt, 1 / 120), 1 / 20), steps = dt > 0.025 ? 2 : 1;
+  core.heal = m.calm ? 0.3 : 0; const t0 = performance.now(), dt = Math.min(Math.max(m.dt, 1 / 120), 1 / 20), steps = dt > 0.025 ? 2 : 1;
   // everything below happens in the block's own frame, which may be turned in the hands
   const T = m.turn, inv = [-T[0], -T[1], -T[2], T[3]]; shell.turn = T;
   for (const t of m.tips) if (t) { t.w = rot(inv, t.p); t.p = stretch.in(t.w); if (t.deep) t.back = rot(inv, [0, 0, -t.deep]); }
@@ -103,6 +106,7 @@ export function frame(m) {
   const drew = pull(m.pull ?? null, inv, dt, touching > 0 && shell.cracked, m.fold);
   // 1.8 cm/s of finger travel in the filling is steady kneading
   const want = touching > 0 && shell.cracked ? Math.max(0, stir / 1.8 - 0.15) + (m.rub || 0) + Math.abs(drew) / dt * 0.35 * Math.min(1, Math.abs(drew) / dt / 0.3) : 0; activity += (want - activity) * (1 - Math.exp(-dt * (want > activity ? 40 : 14)));
+  if (K.blend && touching > 0) mixed = Math.min(1, mixed + dt * K.blend * Math.min(1.5, activity));
   let changed = false;
   if (shell.cracked) {
     const c = m.colliders, n = c.length / 10;
@@ -113,9 +117,9 @@ export function frame(m) {
     core.w.setColliders(n);
     changed = core.step(dt, steps);
   }
-  const mesh = changed || drew || !sent ? core.mesh(!sent) : {}; drawn(mesh.verts); sent = true;
+  const mesh = changed || drew || !sent ? core.mesh(!sent) : {}; drawn(mesh.verts); if (mesh.verts && core.yolk) mesh.yolk = core.yolk.slice(); sent = true;
   const at = m.tips.map((t, i) => t && t.press && tips[i].at ? tips[i].at : null).filter(Boolean);
-  shell.step(dt, m.origin, m.plate, at, activity, touching > 0);
+  shell.step(dt, m.origin, m.plate, at, activity, touching > 0, mixed);
   const shards = shell.out.slice();
   // where is the surface now? each ray comes in from 6 cm out; the answer is how far from the block's middle plane it lands
   const hits = !shell.cracked ? null : (m.rays || []).map(r => {
@@ -125,7 +129,7 @@ export function frame(m) {
   });
   return {
     hits, key: m.key,
-    type: 'frame', epoch: m.epoch, ...mesh, shards, events: touching > 0 ? shell.events.slice(0, 24) : shell.events.filter(e => e.tick), origin: m.origin, cracked: shell.cracked,
+    type: 'frame', epoch: m.epoch, ...mesh, shards, events: touching > 0 ? shell.events.slice(0, 24) : shell.events.filter(e => e.tick), origin: m.origin, cracked: shell.cracked, mixed,
     broken: shell.brokenCount / shell.edges.length, touch: touching > 0, activity, stirX, turn: T, offs: offs.map(o => rot(T, o)), pulled: stretch.d, across: rot(T, [0, 1, 2].map(i => +(i === stretch.a))).map(Math.abs)[0] > 0.7, load: load.map(s => s.load), ms: performance.now() - t0,
   };
 }

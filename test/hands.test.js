@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PerspectiveCamera, Vector3 } from 'three';
-import { sdf, rng } from '../src/shape.js';
+import { sdf, rng, EGG } from '../src/shape.js';
 import { createCameraHands, createPointer, readPose, startPose } from '../src/controls.js';
 
 // a flat hand, palm centred on (x, y) cm in the user's view, as a 640×480 webcam 60 cm wide would report it
@@ -36,9 +36,9 @@ const pose = (m, close, spin = 0) => { // close 0…1 brings thumb and index tog
   const p = startPose(m), mid = p[4].clone().lerp(p[8], 0.5); p[4].lerp(mid, close * 0.9); p[8].lerp(mid, close * 0.9);
   return p.map(q => q.applyAxisAngle(new Vector3(0, 0, 1), spin));
 };
-const rig = on => {
+const rig = (on, size) => {
   const c = createCameraHands(), H = { right: fake(), left: fake() }; let out;
-  return { H, run(close, x, y, n, spin = 0) { for (let i = 0; i < n; i++) { for (const s of on) { const m = s === 'right' ? 1 : -1; c.hands[s].lm = pose(m, close, m * spin); c.hands[s].center.set(m * x, y, 0); } out = c.play(on, s => H[s], 1 / 60, true); } return out; } };
+  return { H, run(close, x, y, n, spin = 0) { for (let i = 0; i < n; i++) { for (const s of on) { const m = s === 'right' ? 1 : -1; c.hands[s].lm = pose(m, close, m * spin); c.hands[s].center.set(m * x, y, 0); } out = c.play(on, s => H[s], 1 / 60, true, size); } return out; } };
 };
 test('wherever the hands are, the block is between thumb and index, and squeezing presses into it', () => {
   for (const on of [['right', 'left'], ['right'], ['left']]) for (const [x, y] of [[12, -14], [5, 10], [20, 0]]) for (const spin of [0, 0.5, -0.5]) {
@@ -46,6 +46,13 @@ test('wherever the hands are, the block is between thumb and index, and squeezin
     const tips = s => [4, 8].map(i => r.H[s].J[i].clone().sub(o.home));
     for (const s of on) { const [t, i] = tips(s); assert.ok(sdf(...t) > 0.6 && sdf(...i) > 0.6, 'open fingers are clear of it'); const c = t.clone().lerp(i, 0.5); assert.ok(Math.hypot(c.x, c.y) < 2, 'block in between'); assert.ok(Math.abs(t.z - i.z) < 1e-6); }
     o = r.run(1, x, y, 60, spin); for (const s of on) for (const p of tips(s)) assert.ok(sdf(...p) < 0.3, `${on} ${x},${y} ${spin} pressed in: ${sdf(...p)}`);
+  }
+});
+test('an egg is held round its middle, where the fingers press straight into it instead of sliding off', () => {
+  for (const on of [['right', 'left'], ['right'], ['left']]) for (const spin of [0, 0.4, -0.4]) {
+    const r = rig(on, EGG.half); let o = r.run(0, 9, 0, 90, spin); const tips = s => [4, 8].map(i => r.H[s].J[i].clone().sub(o.home));
+    for (const s of on) for (const p of tips(s)) { assert.ok(EGG.sdf(...p) > 0.6, 'open fingers are clear of it'); const q = EGG.onSurface(p.toArray()), n = EGG.normalAt(...q); assert.ok(Math.hypot(n[0], n[1]) > 0.8, `faces the finger: ${n.map(v => v.toFixed(2))}`); }
+    o = r.run(1, 9, 0, 60, spin); for (const s of on) for (const p of tips(s)) assert.ok(EGG.sdf(...p) < 0.2, `pressed in: ${EGG.sdf(...p)}`);
   }
 });
 test('holding on and moving the hands apart drags the fingers only a little way: the lump does not tear', () => {
@@ -86,7 +93,19 @@ test('mouse: dragging outwards draws the lump out, dragging inwards gathers it u
   const on = {}, canvas = { addEventListener: (k, f) => { on[k] = f; }, getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }), setPointerCapture() {} }; globalThis.addEventListener ??= () => {};
   const cam = new PerspectiveCamera(26, 4 / 3, 5, 140); cam.position.set(0, 0, 33); cam.updateMatrixWorld();
   const p = createPointer(canvas, cam), s = p.state; let long = 0; const step = n => { for (let i = 0; i < n; i++) { p.update(1 / 60, undefined, long); if (s.pull !== null) long += (s.pull - long) * 0.1; } };
-  const drag = (a, b) => { const e = x => ({ clientX: x, clientY: 300, button: 0, pointerId: 1 }); on.pointerdown(e(a)); step(40); for (let i = 1; i <= 30; i++) { on.pointermove(e(a + (b - a) * i / 30)); step(1); } step(40); on.pointerup(); step(30); };
+  const drag = (a, b) => { const e = x => ({ clientX: x, clientY: 300, button: 0, pointerId: 1 }); on.pointerdown(e(a)); step(40); for (let i = 1; i <= 30; i++) { on.pointermove(e(a + (b - a) * i / 30)); step(1); } step(40); on.pointerup(e(b)); step(30); };
   for (const m of [1, -1]) { drag(400 + m * 60, 400 + m * 260); assert.ok(long > 2.5, `out ${long}`); const was = long; step(60); assert.equal(long, was, 'stays'); drag(400 + m * 240, 400 + m * 20); assert.ok(long < 0.1, `in ${long}`); drag(400 + m * 100, 400); assert.ok(long < 0.1); }
   drag(400, 600); assert.ok(long > 2.5, 'from the middle');
+});
+test('touch: two fingers move a thumb each; opening them draws the lump out, closing them gathers it', () => {
+  const on = {}; globalThis.addEventListener ||= () => {}; const canvas = { addEventListener: (k, f) => { on[k] = f; }, getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }), setPointerCapture() {} };
+  const cam = new PerspectiveCamera(26, 800 / 600, 5, 140); cam.position.set(0, 0, 33); cam.updateMatrixWorld(); cam.updateProjectionMatrix();
+  const p = createPointer(canvas, cam), s = p.state; let long = 0; const step = n => { for (let i = 0; i < n; i++) { p.update(1 / 60, undefined, long); if (s.pull !== null) long += (s.pull - long) * 0.1; } };
+  const e = (id, x, y = 300) => ({ clientX: x, clientY: y, button: 0, pointerId: id, pointerType: 'touch' });
+  const pinch = (a, b) => { on.pointerdown(e(1, 400 - a)); on.pointerdown(e(2, 400 + a)); step(45); for (let i = 1; i <= 30; i++) { const d = a + (b - a) * i / 30; on.pointermove(e(1, 400 - d)); on.pointermove(e(2, 400 + d)); step(1); } step(40); };
+  pinch(50, 50); assert.ok(s.press === 1 && s.thumb[1].x > 0.6 && s.thumb[-1].x < -0.6, 'pressing where the fingers are'); assert.equal(long, 0, 'holding still pulls nothing');
+  on.pointerup(e(1, 350)); assert.ok(s.down, 'one finger still holds'); on.pointerup(e(2, 450)); assert.ok(!s.down); step(40);
+  pinch(60, 200); assert.ok(long > 2, `out ${long}`); on.pointerup(e(2, 600)); on.pointerup(e(1, 200)); step(40); const was = long; step(30); assert.equal(long, was);
+  pinch(200, 50); assert.ok(long < 0.1, `in ${long}`);
+  on.pointerdown(e(3, 700)); assert.ok(s.down); on.pointercancel(e(1, 0)); on.pointercancel(e(2, 0)); on.pointerup(e(3, 700)); assert.ok(!s.down, 'a third finger never gets it stuck');
 });
