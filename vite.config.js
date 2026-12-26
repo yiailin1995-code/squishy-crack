@@ -12,5 +12,5 @@ export default defineConfig(({ mode, command }) => {
   const a = mode === 'artifact';
   // a toy without its own recordings shares the others'
   const define = { __OWN_SOUNDS__: JSON.stringify(OWN.filter(f => fs.existsSync(`public/sound/${f}.json`) && !(command === 'build' && PRIVATE.includes(f)))) };
-  return { base: './', define, publicDir: a ? false : 'public', plugins: a ? [models(a), lite, keep(a)] : [models(a), keep(a)], build: { target: 'esnext', chunkSizeWarningLimit: 1500, outDir: a ? 'dist-artifact' : 'dist', ...(a ? {} : { rolldownOptions: { input: ['index.html', 'slap.html'] } }) }, worker: { format: 'es' } };
+  return { base: './', define, publicDir: a ? false : 'public', plugins: a ? [models(a), lite, keep(a)] : [models(a), keep(a)], build: { target: 'esnext', chunkSizeWarningLimit: 1500, outDir: a ? 'dist-artifact' : 'dist' }, worker: { format: 'es' } };
 });
