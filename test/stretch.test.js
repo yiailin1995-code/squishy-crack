@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createStretch, GRIP, MOST } from '../src/stretch.js';
+import { createLayers, createStretch, GRIP, MOST } from '../src/stretch.js';
 import { createCore } from '../src/core.js';
 import * as block from '../src/block.js';
 
@@ -14,6 +14,18 @@ test('drawing out keeps every bit of clay, can be undone, and turns the surface 
       const n = [0.6, 0.64, 0.48], t = [0.8, -0.48, -0.36], m = s.normal(p, n), T = [0, 1, 2].map(k => t[0] * J[0][k] + t[1] * J[1][k] + t[2] * J[2][k]); assert.ok(Math.abs(T.reduce((x, v, k) => x + v * m[k], 0)) < 1e-2, 'still square to the surface');
     }
   }
+});
+
+test('pulls on top of one another still lose no clay, can be undone, and the mesh drawn at once agrees', () => {
+  const L = createLayers().set([{ u: [1, 0, 0], g: 1.9, d: 2 }, { u: [0, 1, 0], g: 1.55, d: 3 }, { u: [0.6, -0.8, 0], g: 2.6, d: 1.2 }]), C = [40, 36, 26];
+  for (const p of [[0.3, 1, -0.5], [-1.2, 0.4, 1.4], [2.5, -1, 0.2], [-2.2, 1.9, 0.8]]) {
+    const q = L.out(p); assert.ok(L.in(q).every((v, i) => Math.abs(v - p[i]) < 2e-3), `${L.in(q)} from ${p}`);
+    const h = 1e-4, J = [0, 1, 2].map(i => { const u = [...p], v = [...p]; u[i] += h; v[i] -= h; const A = L.out(u), B = L.out(v); return A.map((x, k) => (x - B[k]) / (2 * h)); });
+    const det = J[0][0] * (J[1][1] * J[2][2] - J[1][2] * J[2][1]) - J[0][1] * (J[1][0] * J[2][2] - J[1][2] * J[2][0]) + J[0][2] * (J[1][0] * J[2][1] - J[1][1] * J[2][0]); assert.ok(Math.abs(det - 1) < 1e-3, `volume ${det}`);
+    const n = [0.6, 0.64, 0.48], m = L.normal(p, n), v = new Float32Array([...p.map((x, i) => x / 0.25 + C[i]), ...n, 0, 0, 0, 1]), low = L.draw(v, 0.25, C, [0, 0, -1]);
+    assert.ok(q.every((x, i) => Math.abs((v[i] - C[i]) * 0.25 - x) < 1e-4), 'same place'); assert.ok(m.every((x, i) => Math.abs(v[3 + i] - x) < 1e-4), 'same way round'); assert.ok(Math.abs(low - Math.max(0, -q[2])) < 1e-4);
+  }
+  assert.equal(createLayers().d, 0); assert.deepEqual(createLayers().out([1, 2, 3]), [1, 2, 3]);
 });
 
 test('held by both hands and pulled apart it gets long and thin, stays so when let go, and can be pushed back', () => {

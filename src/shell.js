@@ -233,7 +233,7 @@ export class Shell {
     const w = this.stretch; let n = 0;
     for (const e of this.edges) {
       if (e.broken || n > 3) continue; const p = this.s[e.a].p, q = this.s[e.b].p; if (this.s[e.a].free || this.s[e.b].free) continue;
-      const x = w.on(p), y = w.on(q); if (Math.abs(w.along(x) - w.along(y)) - Math.abs(x - y) > 0.12 + 0.2 * e.tough) { this.snap(e, 0.35); this.regroup = true; n++; }
+      if (w.widen(p, q) > 0.12 + 0.2 * e.tough) { this.snap(e, 0.35); this.regroup = true; n++; }
     }
   }
   /** ground: how far (0…1) the whole lump has been kneaded through. */

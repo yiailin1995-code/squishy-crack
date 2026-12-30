@@ -28,3 +28,43 @@ export function createStretch() {
     },
   });
 }
+
+/** Any number of pulls, one on top of another: each draws out the shape the ones before it left, whichever way it goes. */
+export function createLayers() {
+  const list = [], L = {
+    list,
+    /** How far it is drawn out altogether, cm; 0 when it is not. */
+    get d() { let s = 0; for (const l of list) s += l.d * l.d; return Math.sqrt(s); },
+    get top() { return list[list.length - 1]; },
+    get u() { return L.top?.u || [1, 0, 0]; },
+    add(u, g = GRIP, d = 0) { const l = createStretch(); l.u = u; l.g = g; l.d = d; list.push(l); return l; },
+    set(layers = []) { list.length = 0; for (const l of layers) L.add(l.u, l.g, l.d); return L; },
+    out(p) { let q = [...p]; for (const l of list) q = l.out(q); return q; },
+    in(p) { let q = [...p]; for (let i = list.length - 1; i >= 0; i--) q = list[i].in(q); return q; },
+    normal(p, n) { let q = p, m = [...n]; for (const l of list) { m = l.normal(q, m); q = l.out(q); } return m; },
+    /** How thin the clay round p (unpulled) has become, 1 being as it was. */
+    thin(p) { let q = p, k = 1; for (const l of list) { k *= l.thin(l.on(q)); q = l.out(q); } return k; },
+    /** How much of all that lengthening lies along u. */
+    reach(u) { let s = 0; for (const l of list) s += l.d * Math.abs(l.on(u)); return s; },
+    /** How much further apart p and q have come by any one pull. */
+    widen(p, q) { let w = 0; for (const l of list) { const x = l.on(p), y = l.on(q); w = Math.max(w, Math.abs(l.along(x) - l.along(y)) - Math.abs(x - y)); p = l.out(p); q = l.out(q); } return w; },
+    /** The whole mesh at once: ten numbers a point, position (cells from the corner) and normal first. down: which way is down; returns how far it reaches that way, cm. */
+    draw(v, cell, center, down) {
+      let low = 0;
+      for (let o = 0; o < v.length; o += 10) {
+        let x = (v[o] - center[0]) * cell, y = (v[o + 1] - center[1]) * cell, z = (v[o + 2] - center[2]) * cell, a = v[o + 3], b = v[o + 4], c = v[o + 5];
+        for (const { d, g, u: [p, q, r] } of list) {
+          const t = x * p + y * q + z * r, s = t / g;
+          if (s >= 1 || s <= -1) { const e = s > 0 ? d : -d; x += p * e; y += q * e; z += r * e; continue; }
+          const w = 1 - s * s, k = 1 / Math.sqrt(1 + d / g * 1.875 * w * w), e = t + d * s * (15 - 10 * s * s + 3 * s ** 4) / 8 - t * k;
+          const n = a * p + b * q + c * r, dk = 3.75 * k ** 3 * d / (g * g) * s * w, h = (n - dk * (x * a + y * b + z * c - t * n) / k) * k * k - n / k;
+          a = a / k + p * h; b = b / k + q * h; c = c / k + r * h; x = x * k + p * e; y = y * k + q * e; z = z * k + r * e;
+        }
+        if (down) low = Math.max(low, x * down[0] + y * down[1] + z * down[2]);
+        const l = 1 / (Math.hypot(a, b, c) || 1); v[o] = x / cell + center[0]; v[o + 1] = y / cell + center[1]; v[o + 2] = z / cell + center[2]; v[o + 3] = a * l; v[o + 4] = b * l; v[o + 5] = c * l;
+      }
+      return low;
+    },
+  };
+  return L;
+}

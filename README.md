@@ -23,8 +23,8 @@
 
 1. 按「**開始捏**」。畫面上沒有虛擬的手，你的手指按在哪裡，就捏在哪裡。
 2. **按住不放**，手指會慢慢陷進去，殼就會裂開。輕點一下不會破。
-3. 兩根手指從玩具**兩邊往中間夾**，可以把它捏扁。
-4. 兩根手指按在玩具上再**張開**，把內餡拉長，往哪個方向都可以；**捏合**，推回一團。只用一根手指往外拖也行。
+3. 兩根手指按在玩具上再**張開**，把內餡拉長。換個方向可以**一直拉下去**，不用抬手也能來回拉；只用一根手指往外拖也行。
+4. 兩根手指**往中間捏合**，不管拉成什麼樣子，都會捏成一團。
 
 ### 電腦鏡頭：用自己的雙手
 
@@ -50,7 +50,7 @@
 
 | 按鈕 | 鍵盤 | 作用 |
 |---|:---:|---|
-| 左右轉、上下轉 | `←` `→` `↑` `↓` | 把玩具轉到別的面（先鬆開手指） |
+| 左右轉、上下轉 | `←` `→` `↑` `↓` | 把玩具轉到別的面（先鬆開手指）。只有電腦有 |
 | 換一顆 | `R` | 換一顆全新的，重新捏 |
 | 改用鏡頭／改用滑鼠／改用手指 | | 切換玩法 |
 | 靜音 | | 關閉或開啟聲音 |
@@ -92,7 +92,7 @@ Free, nothing to install, no sign-up. Best with sound on. The buttons are in Chi
 | On | Start with | Crack it | Stretch it | Push it back |
 |---|---|---|---|---|
 | Computer, mouse | 用滑鼠玩 | Press and hold | Hold and drag outwards | Hold and drag to the middle |
-| Phone or tablet | 開始捏 | Press and hold, or squeeze it from both sides with two fingers | Spread two fingers, or drag one outwards | Pinch two fingers |
+| Phone or tablet | 開始捏 | Press and hold, or squeeze it from both sides with two fingers | Spread two fingers, or drag one outwards; again and again, any way you like | Pinch two fingers and it becomes a ball |
 | Computer, webcam | 開啟鏡頭 | Show thumb and index finger, then pinch slowly | Pinch with both hands and pull apart | Move your hands together |
 
 The webcam mode asks for permission and downloads about 20 MB the first time.

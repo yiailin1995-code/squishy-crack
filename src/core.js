@@ -44,7 +44,7 @@ export function createCore() {
   const gap = F(); for (let i = 0; i < n; i++) { let g = 9; for (let b = 0; b < 4; b++) { const j = near[i * 4 + b]; g = Math.min(g, Math.hypot(X[i * 3] - X[j * 3], X[i * 3 + 1] - X[j * 3 + 1], X[i * 3 + 2] - X[j * 3 + 2])); } gap[i] = g; }
 
   // ---------- state ----------
-  const r = F(), r0 = F(), load = F(), tmp = F(), open = F(), held = new Uint8Array(n), worked = F(), accept = F().fill(1), vel = F(), give = F().fill(9), ask = F(), rough = F(), yolk = F(), soft = F(), normal = new Float32Array(n * 3), rest = new Float32Array(n * 3);
+  const r = F(), r0 = F(), load = F(), tmp = F(), open = F(), held = new Uint8Array(n), worked = F(), accept = F().fill(1), vel = F(), give = F().fill(9), ask = F(), rough = F(), yolk = F(), soft = F(), tends = F(), home = F(), lumpy = F(), normal = new Float32Array(n * 3), rest = new Float32Array(n * 3);
   const C = new Float32Array(64 * 16); let packed = 0, ncol = 0, moved = true, calm = false, puffed = 0, broken = 0, owner = null, second = null, rim = null;
   const R = rng(9), waves = Array.from({ length: 22 }, (_, i) => { const k = 1.6 + i * 0.27, d = [R() - 0.5, R() - 0.5, R() - 0.5], l = Math.hypot(...d); return [...d.map(v => v / l * k), R() * 7, 1 / Math.sqrt(k)]; });
   let form = null, slack = null, total = 0;
@@ -54,10 +54,10 @@ export function createCore() {
     for (let i = 0; i < n; i++) {
       const s = shape.onSurface([X[i * 3], X[i * 3 + 1], X[i * 3 + 2]]), l = Math.hypot(...s); r0[i] = l - INSET;
       let h = 0; for (const w of waves) h += w[4] * Math.sin(s[0] * w[0] + s[1] * w[1] + s[2] * w[2] + w[3]);
-      rough[i] = 0.5 - Math.abs(h) * 0.45; for (let a = 0; a < 3; a++) rest[i * 3 + a] = s[a] / CELL; // soft creases between rounded folds
+      rough[i] = 0.5 - Math.abs(h) * 0.45; lumpy[i] = 1 + 0.022 * Math.tanh(h * 0.5); for (let a = 0; a < 3; a++) rest[i * 3 + a] = s[a] / CELL; // soft creases between rounded folds
     }
     const ball = r0.reduce((a, v) => a + v, 0) / n; total = 0;
-    for (let i = 0; i < n; i++) { soft[i] = flat ? 1 / Math.hypot(X[i * 3] / flat[0], X[i * 3 + 1] / flat[1], X[i * 3 + 2] / flat[2]) - INSET : ball + (r0[i] - ball) * 0.45; total += area[i] * r0[i] ** 3 / 3; } // soft: where kneading tends, between the toy's own shape and a ball
+    for (let i = 0; i < n; i++) { tends[i] = flat ? 1 / Math.hypot(X[i * 3] / flat[0], X[i * 3 + 1] / flat[1], X[i * 3 + 2] / flat[2]) - INSET : ball + (r0[i] - ball) * 0.45; total += area[i] * r0[i] ** 3 / 3; } // tends: where kneading takes it, between the toy's own shape and a ball
   }
   mould(BLOCK, null);
 
@@ -73,7 +73,7 @@ export function createCore() {
   const place = () => { for (let k = 0; k < count; k++) { const x = D[k * 3], y = D[k * 3 + 1], z = D[k * 3 + 2], l = radius(x, y, z) * marks[k][1] / CELL; P[k * STRIDE] = CENTER[0] + x * l; P[k * STRIDE + 1] = CENTER[1] + y * l; P[k * STRIDE + 2] = CENTER[2] + z * l; } };
   let K = KINDS.classic; // K.puff: foam clay swells a little once the shell no longer holds it in · K.round: passes a frame that round off ridges
   function reset(kind = KINDS.classic) {
-    K = kind; if (K.shape !== form || K.flat !== slack) mould(K.shape, K.flat); yolk.fill(0); self.heal = 0; self.floor = null; vel.fill(0); r.set(r0); load.fill(0); held.fill(0); worked.fill(0); accept.fill(1); give.fill(9); ask.fill(0); ncol = 0; packed = 0; calm = false; puffed = 0; broken = 0;
+    K = kind; if (K.shape !== form || K.flat !== slack) mould(K.shape, K.flat); yolk.fill(0); soft.set(tends); home.set(r0); self.heal = self.gather = 0; self.floor = null; vel.fill(0); r.set(r0); load.fill(0); held.fill(0); worked.fill(0); accept.fill(1); give.fill(9); ask.fill(0); ncol = 0; packed = 0; calm = false; puffed = 0; broken = 0;
     marks.forEach(([i], k) => { for (let a = 0; a < 3; a++) D[k * 3 + a] = X[i * 3 + a]; }); P.fill(0); place();
     for (let k = 0; k < count; k++) for (let a = 0; a < 3; a++) P[k * STRIDE + 28 + a] = P[k * STRIDE + a] - CENTER[a];
   }
@@ -164,14 +164,22 @@ export function createCore() {
   function spring(dt) {
     const rate = Math.max(K.back, self.heal); if (!K.wobble && !rate) return;
     let busy = false; for (let i = 0; i < n && !busy; i++) busy = held[i] === 1; const ease = busy ? 0.12 : 1; let far = 0;
-    if (K.wobble) { const h = dt / 4, w2 = K.wobble ** 2 * ease; for (let i = 0; i < n; i++) { if (held[i]) { vel[i] = 0; continue; } const was = r[i]; for (let s = 0; s < 4; s++) { vel[i] += ((r0[i] - r[i]) * w2 - vel[i] * 5) * h; r[i] += vel[i] * h; } r[i] = Math.max(CORE * 0.9, Math.min(r0[i] * MOST, r[i])); far = Math.max(far, Math.abs(r[i] - was)); } }
-    else { const k = 1 - Math.exp(-dt * rate * ease); for (let i = 0; i < n; i++) if (!held[i]) { const d = (r0[i] - r[i]) * k; r[i] += d; far = Math.max(far, Math.abs(d)); } }
+    if (K.wobble) { const h = dt / 4, w2 = K.wobble ** 2 * ease; for (let i = 0; i < n; i++) { if (held[i]) { vel[i] = 0; continue; } const was = r[i]; for (let s = 0; s < 4; s++) { vel[i] += ((home[i] - r[i]) * w2 - vel[i] * 5) * h; r[i] += vel[i] * h; } r[i] = Math.max(CORE * 0.9, Math.min(r0[i] * MOST, r[i])); far = Math.max(far, Math.abs(r[i] - was)); } }
+    else { const k = 1 - Math.exp(-dt * rate * ease); for (let i = 0; i < n; i++) if (!held[i]) { const d = (home[i] - r[i]) * k; r[i] += d; far = Math.max(far, Math.abs(d)); } }
+    if (far > 3e-4) moved = true;
+  }
+  /** Squeezed together between two fingers it becomes a ball, dents and all, and that is the shape it keeps from then on. */
+  function ball(dt) {
+    if (self.heal) { const k = 1 - Math.exp(-dt * self.heal * 0.5); for (let i = 0; i < n; i++) { home[i] += (r0[i] - home[i]) * k; soft[i] += (tends[i] - soft[i]) * k; } } // calm mode: slowly its own shape again
+    if (self.gather < 0.05) return; const k = 1 - Math.exp(-dt * self.gather), b = Math.cbrt(total * (1 + puffed) * 0.75 / Math.PI); let far = 0;
+    for (let i = 0; i < n; i++) { const t = b * lumpy[i]; home[i] += (t - home[i]) * k; soft[i] += (t - soft[i]) * k; if (!held[i]) { const d = (t - r[i]) * k; r[i] += d; far = Math.max(far, Math.abs(d)); } }
     if (far > 3e-4) moved = true;
   }
   const nearest = (x, y, z) => { const ax = Math.abs(x), ay = Math.abs(y), az = Math.abs(z), a = ax >= ay && ax >= az ? 0 : ay >= az ? 1 : 2, m = a === 0 ? x : a === 1 ? y : z, w = 1 / Math.abs(m), q = v => Math.min(N, Math.max(0, Math.round((Math.atan(v * w) * 4 / Math.PI + 1) * N / 2))); return grid[((a * 2 + (m > 0 ? 1 : 0)) * (N + 1) + q(a === 0 ? y : a === 1 ? z : x)) * (N + 1) + q(a === 0 ? z : a === 1 ? x : y)]; };
 
   const self = {
     heal: 0, // 1/s: in the calm mode every filling slowly takes its shape again
+    gather: 0, // 1/s: how fast it is being squeezed into a ball
     floor: null, // { n: which way is up, d: cm from the middle down to the table }, in the toy's own frame
     P, C, STRIDE, count, reset, get total() { return total; },
     /** How much of what lies at the surface in direction p is yolk, 0…1; and the same for every vertex of the mesh. */
@@ -206,7 +214,7 @@ export function createCore() {
     step(dt, times = 1) {
       const swell = Math.min(K.puff * Math.min(1, broken * 2), puffed + dt * 0.12) - puffed;
       if (swell > 0) { puffed += swell; let s = 0; for (let i = 0; i < n; i++) s += accept[i] * area[i]; for (let i = 0; i < n; i++) load[i] += swell * total * accept[i] * area[i] / s; }
-      moved = swell > 0; press(); spring(dt); if (calm && !moved) return false;
+      moved = swell > 0; press(); spring(dt); ball(dt); if (calm && !moved) return false;
       for (let k = 0; k < times; k++) { flow(); tame(); } settle(); place();
       let inside = 0; for (let i = 0; i < n; i++) inside += load[i]; packed = inside / total; calm = !moved && inside < total * 2e-4; return true;
     },

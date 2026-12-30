@@ -68,6 +68,7 @@ body { touch-action: manipulation; -webkit-user-select: none; user-select: none;
 .touch button { min-height: 42px; }
 
 #acts { display: contents; }
+.touch #turn-x, .touch #turn-y, .bare #turn-x, .bare #turn-y { display: none; } /* on a phone the fingers do it all */
 /* ---------- playing with fingers: what you use most sits at the bottom, where the thumb is; nothing covers the toy ---------- */
 .bare #acts { display: flex; flex-wrap: nowrap; position: fixed; left: 0; right: 0; width: max-content; margin: auto; gap: .5rem; bottom: calc(74px + env(safe-area-inset-bottom)); }
 .bare #acts button { min-height: 46px; padding: .4rem 1.1rem; font-size: .9375rem; }

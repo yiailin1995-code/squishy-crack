@@ -53,7 +53,7 @@ sim.onmessage = ({ data }) => {
   document.body.classList.toggle('done', !KINDS[kind].bare && (data.broken > 0.85 || data.mixed > 0.95)); // nothing left to crack: point out the button for a fresh one
   if (data.broken > 0.02) {
     stretched ||= data.pulled > 1; gathered ||= stretched && data.pulled < 0.5;
-    const tip = squeezed || calm ? '' : data.broken > 0.4 && !stretched && KINDS[kind].pull > 0.5 ? (mode === 'camera' ? '兩手捏緊，再往左右拉，可以把內餡拉長' : TOUCH ? '按住往外拖，可以把它拉長' : '按住再往旁邊拖，可以把內餡拉長') : stretched && !gathered ? (mode === 'camera' ? '捏緊往中間靠，可以推回一團' : TOUCH ? '捏合或往中間拖，可以推回一團' : '按住一端往中間拖，可以推回一團') : !turned ? TOUCH ? '用下面的按鈕，可以把它轉到別的面' : '按方向鍵或右上角按鈕，可以把它轉到別的面' : '';
+    const tip = squeezed || calm ? '' : data.broken > 0.4 && !stretched && KINDS[kind].pull > 0.5 ? (mode === 'camera' ? '兩手捏緊，再往左右拉，可以把內餡拉長' : TOUCH ? '按住往外拖，可以把它拉長' : '按住再往旁邊拖，可以把內餡拉長') : stretched && !gathered ? (mode === 'camera' ? '捏緊往中間靠，可以推回一團' : TOUCH ? '換個方向再拉一次，或兩指捏合，捏成一團' : '按住一端往中間拖，可以推回一團') : !turned && !TOUCH ? '按方向鍵或右上角按鈕，可以把它轉到別的面' : '';
     $('hint').classList.toggle('gone', !tip); if (tip) $('hint').textContent = tip;
   }
 };
@@ -92,11 +92,11 @@ function frame(now) {
   if (mode === 'pointer' && document.visibilityState === 'visible') { slow = dt >= 0.1 ? 0 : dt > 0.028 ? slow + 1 : Math.max(0, slow - 0.5); if (slow > 50 && S.quality > 0.55) { S.setQuality(S.quality - 0.15); slow = 0; } }
 
   turnQ.slerp(goalQ, 1 - Math.exp(-dt * 13)); if (turnQ.angleTo(goalQ) < 0.01) turnQ.copy(goalQ);
-  const info = {}, t = now / 1000, long = last?.across ? last.pulled : 0; let rays = [], key, pull = null, way, fingers = null;
+  const info = {}, t = now / 1000, long = last?.across ? last.pulled : 0; let rays = [], key, pull = null, grip = null, fingers = null;
   if (mode === 'pointer' && bare) {
-    const f = touch.update(dt, { H: size, origin, long: last?.pulled || 0, way: last?.way, neck: KINDS[kind].grip, soft: KINDS[kind].drag }), K = KINDS[kind];
-    ({ pull, way } = f); squeezed = f.count > 0; fingers = f.tips;
-    origin.lerp(V(f.shift.x, f.shift.y, 0).addScaledVector(PLATE_N, size[2] - BED), 1 - Math.exp(-dt * (f.count ? 30 : 9)));
+    const f = touch.update(dt, { H: size, origin, last, neck: KINDS[kind].grip, soft: KINDS[kind].drag }), K = KINDS[kind];
+    grip = f.grip; squeezed = f.count > 0; fingers = f.tips;
+    origin.lerp(V(f.shift.x, f.shift.y, 0).addScaledVector(PLATE_N, (f.count || !last?.low ? size[2] : Math.min(size[2], last.low)) - BED), 1 - Math.exp(-dt * (f.count ? 30 : 9)));
     const give = K.bare ? 1 : 0.25 + 0.75 * Math.min(1, (last?.broken || 0) * 2); jiggle.update(dt, f.press * give, f.lean, K); S.spread(jiggle.spread); // a whole shell holds it stiff
     for (const s in ghosts) ghosts[s].group.visible = false; for (const s in hands) hands[s].group.visible = false;
   } else if (mode === 'pointer') {
@@ -140,7 +140,7 @@ function frame(now) {
   S.block.position.copy(origin); if (last) S.block.quaternion.fromArray(last.turn); else S.block.quaternion.copy(lie());
   if (!busy) {
     busy = true;
-    sim.postMessage({ type: 'frame', epoch, dt: pendingDt, origin: origin.toArray(), turn: lie().toArray(), floor: bare && mode === 'pointer' ? size[2] : 0, calm, pull, way, stick: !!fingers, fold: turning(), rays, key, rub: Object.values(info).reduce((a, i) => Math.max(a, i.rub || 0), 0), plate: PLATE, tips, colliders: new Float32Array(caps) }); pendingDt = 0;
+    sim.postMessage({ type: 'frame', epoch, dt: pendingDt, origin: origin.toArray(), turn: lie().toArray(), floor: bare && mode === 'pointer' ? size[2] : 0, calm, pull, grip, stick: !!fingers, fold: turning(), rays, key, rub: Object.values(info).reduce((a, i) => Math.max(a, i.rub || 0), 0), plate: PLATE, tips, colliders: new Float32Array(caps) }); pendingDt = 0;
   }
   const to = calm ? 1 : 0; if (mood !== to) { mood = Math.abs(to - mood) < 0.004 ? to : mood + (to - mood) * (1 - Math.exp(-dt * 1.6)); S.mood(mood); }
   if (calm && (mode === 'pointer' || phase === 'live')) breathe(dt);
