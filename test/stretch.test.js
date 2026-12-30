@@ -5,8 +5,8 @@ import { createCore } from '../src/core.js';
 import * as block from '../src/block.js';
 
 test('drawing out keeps every bit of clay, can be undone, and turns the surface correctly', () => {
-  for (const a of [0, 1, 2]) for (const d of [0, 1, MOST]) {
-    const s = createStretch(); s.a = a; s.d = d;
+  for (const u of [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0.6, 0.8, 0], [0.48, -0.6, 0.64]]) for (const d of [0, 1, MOST]) {
+    const s = createStretch(); s.u = u; s.d = d;
     for (const p of [[0.3, 1, -0.5], [-1.2, 0.4, 1.4], [2.5, -1, 0.2], [0, 0.8, 0.8]]) {
       const q = s.in(s.out(p)); assert.ok(q.every((v, i) => Math.abs(v - p[i]) < 1e-4));
       const h = 1e-4, J = [0, 1, 2].map(i => { const u = [...p], v = [...p]; u[i] += h; v[i] -= h; const A = s.out(u), B = s.out(v); return A.map((x, k) => (x - B[k]) / (2 * h)); });

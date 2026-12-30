@@ -97,15 +97,3 @@ test('mouse: dragging outwards draws the lump out, dragging inwards gathers it u
   for (const m of [1, -1]) { drag(400 + m * 60, 400 + m * 260); assert.ok(long > 2.5, `out ${long}`); const was = long; step(60); assert.equal(long, was, 'stays'); drag(400 + m * 240, 400 + m * 20); assert.ok(long < 0.1, `in ${long}`); drag(400 + m * 100, 400); assert.ok(long < 0.1); }
   drag(400, 600); assert.ok(long > 2.5, 'from the middle');
 });
-test('touch: two fingers move a thumb each; opening them draws the lump out, closing them gathers it', () => {
-  const on = {}; globalThis.addEventListener ||= () => {}; const canvas = { addEventListener: (k, f) => { on[k] = f; }, getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }), setPointerCapture() {} };
-  const cam = new PerspectiveCamera(26, 800 / 600, 5, 140); cam.position.set(0, 0, 33); cam.updateMatrixWorld(); cam.updateProjectionMatrix();
-  const p = createPointer(canvas, cam), s = p.state; let long = 0; const step = n => { for (let i = 0; i < n; i++) { p.update(1 / 60, undefined, long); if (s.pull !== null) long += (s.pull - long) * 0.1; } };
-  const e = (id, x, y = 300) => ({ clientX: x, clientY: y, button: 0, pointerId: id, pointerType: 'touch' });
-  const pinch = (a, b) => { on.pointerdown(e(1, 400 - a)); on.pointerdown(e(2, 400 + a)); step(45); for (let i = 1; i <= 30; i++) { const d = a + (b - a) * i / 30; on.pointermove(e(1, 400 - d)); on.pointermove(e(2, 400 + d)); step(1); } step(40); };
-  pinch(50, 50); assert.ok(s.press === 1 && s.thumb[1].x > 0.6 && s.thumb[-1].x < -0.6, 'pressing where the fingers are'); assert.equal(long, 0, 'holding still pulls nothing');
-  on.pointerup(e(1, 350)); assert.ok(s.down, 'one finger still holds'); on.pointerup(e(2, 450)); assert.ok(!s.down); step(40);
-  pinch(60, 200); assert.ok(long > 2, `out ${long}`); on.pointerup(e(2, 600)); on.pointerup(e(1, 200)); step(40); const was = long; step(30); assert.equal(long, was);
-  pinch(200, 50); assert.ok(long < 0.1, `in ${long}`);
-  on.pointerdown(e(3, 700)); assert.ok(s.down); on.pointercancel(e(1, 0)); on.pointercancel(e(2, 0)); on.pointerup(e(3, 700)); assert.ok(!s.down, 'a third finger never gets it stuck');
-});

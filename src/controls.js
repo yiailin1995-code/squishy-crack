@@ -1,4 +1,4 @@
-// Two ways to drive the hands: webcam landmarks, or a pointer that moves both thumbs. On a touch screen two fingers move a thumb each.
+// Two ways to drive the hands: webcam landmarks, or a mouse that moves both thumbs. Fingers on a screen need no hands: see touch.js.
 import * as THREE from 'three';
 import { heightAt, field, HALF } from './shape.js';
 import { createStretch, MOST } from './stretch.js';
@@ -32,27 +32,16 @@ export function grip(hand, m, origin, g) {
 
 // ---------- pointer ----------
 export function createPointer(canvas, camera) {
-  const s = { x: 0, y: 0.1, down: false, press: 0, spread: 0, long: 0, from: 0, pull: null, sx: 0, at: V(), raw: V(), two: 0, thumb: { 1: { x: 1, y: 0 }, '-1': { x: -1, y: 0 } } };
-  const fingers = new Map(); let pair = null; // touching fingers by pointer id · pair: { 1: right finger, -1: left finger, wide: how far apart they landed }
+  const s = { x: 0, y: 0.1, down: false, press: 0, spread: 0, long: 0, from: 0, pull: null, sx: 0, at: V(), raw: V() };
   const ray = new THREE.Raycaster(), plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
   const read = e => { const r = canvas.getBoundingClientRect(); ray.setFromCamera({ x: (e.clientX - r.left) / r.width * 2 - 1, y: 1 - (e.clientY - r.top) / r.height * 2 }, camera); ray.ray.intersectPlane(plane, s.raw); };
   // which way is outwards: away from the middle. Taken hold of in the very middle, either way is.
   const grab = () => { s.down = true; s.sx = s.raw.x; s.side = Math.abs(s.sx) > 0.8 ? Math.sign(s.sx) : 0; };
-  const up = () => { s.down = false; fingers.clear(); pair = null; };
-  /** A finger came or went: start measuring afresh, so nothing jumps. */
-  const regrip = () => {
-    s.from = s.long; s.spread = 0; const f = [...fingers.values()];
-    if (f.length > 1) { const [l, r] = f[0].x <= f[1].x ? f : [f[1], f[0]]; pair = { 1: r, '-1': l, wide: Math.hypot(r.x - l.x, r.y - l.y) }; s.down = true; s.side = 0; }
-    else { pair = null; if (f.length) { s.raw.set(f[0].x, f[0].y, 0); grab(); } else s.down = false; }
-  };
-  const track = e => { read(e); const f = fingers.get(e.pointerId); if (f) { f.x = s.raw.x; f.y = s.raw.y; } };
-  canvas.addEventListener('pointermove', e => { if (e.pointerType !== 'touch' || fingers.has(e.pointerId)) track(e); });
-  canvas.addEventListener('pointerdown', e => {
-    if (e.button) return;
-    if (e.pointerType !== 'touch') { read(e); grab(); } else { if (fingers.size > 1) return; read(e); fingers.set(e.pointerId, { x: s.raw.x, y: s.raw.y }); regrip(); }
-    canvas.setPointerCapture(e.pointerId);
-  });
-  const lift = e => { if (e.pointerType !== 'touch') up(); else if (fingers.delete(e.pointerId)) regrip(); };
+  const up = () => { s.down = false; };
+  const mouse = e => e.pointerType !== 'touch' && e.pointerType !== 'pen';
+  canvas.addEventListener('pointermove', e => { if (mouse(e)) read(e); });
+  canvas.addEventListener('pointerdown', e => { if (e.button || !mouse(e)) return; read(e); grab(); canvas.setPointerCapture(e.pointerId); });
+  const lift = e => { if (mouse(e)) up(); };
   canvas.addEventListener('pointerup', lift); canvas.addEventListener('pointercancel', lift);
   canvas.addEventListener('contextmenu', e => e.preventDefault()); // a long press is a squeeze, not a menu
   addEventListener('keydown', e => { if (e.code === 'Space' && !e.repeat && !e.target.closest?.('button')) { e.preventDefault(); grab(); } });
@@ -67,24 +56,18 @@ export function createPointer(canvas, camera) {
       s.H = H; const lx = (H[0] - 0.75) * (1 - 0.85 * Math.min(1, lump / 1.5)), ly = H[1] - 0.55;
       const k = 1 - Math.exp(-dt * 16);
       s.press = clamp(s.press + (s.down ? dt / 0.55 : -dt / 0.28), 0, 1);
-      s.two += ((pair ? 1 : 0) - s.two) * k;
       const moved = s.raw.x - s.sx; if (s.down && !s.side && Math.abs(moved) > 0.5) s.side = Math.sign(moved);
-      // two fingers: opening them draws the clay out, closing them pushes it back
-      if (pair && lump < 0.05) { const w = Math.hypot(pair[1].x - pair[-1].x, pair[1].y - pair[-1].y); if (w < pair.wide) { pair.wide = w; s.from = lump; } } // already a lump: closing further only kneads, and opening pulls from there
-      const wider = pair ? (Math.hypot(pair[1].x - pair[-1].x, pair[1].y - pair[-1].y) - pair.wide) / 2 : 0;
-      const spread = pair ? Math.sign(wider) * Math.max(0, Math.abs(wider) - 0.25) : s.down ? clamp(Math.sign(moved) * s.side * Math.max(0, Math.abs(moved) - 0.5), -6, 6) : 0; // + drags outwards, − pushes back in
+      const spread = s.down ? clamp(Math.sign(moved) * s.side * Math.max(0, Math.abs(moved) - 0.5), -6, 6) : 0; // + drags outwards, − pushes back in
       s.spread += (spread - s.spread) * (1 - Math.exp(-dt * 9));
       s.pull = s.down && s.press > 0.6 && Math.abs(s.spread) > 0.05 ? clamp(s.from + s.spread * (s.spread > 0 ? 0.9 : 1.1), 0, MOST + 0.4) : null;
       const tx = s.down ? clamp(s.sx, -lx, lx) : clamp(s.raw.x, -lx, lx);
       const ty = clamp(s.raw.y, -ly, ly), out = H.p < 3 && lump < 0.3 ? Math.max(1, Math.hypot(tx / lx, ty / ly)) : 1; // a round toy has no corners to press on
       s.x += (tx / out - s.x) * k; s.y += (ty / out - s.y) * k;
-      for (const m of [1, -1]) { const h = s.thumb[m]; if (pair) { const to = clamp(m * pair[m].x, 0.62, H[0] - 0.75 + lump * 0.9), base = to - lump * 0.9; if (!(h.of === pair)) { h.of = pair; h.grip = Math.min(1.4, Math.max(0.62, base)); } h.grip = Math.max(0.62, Math.min(h.grip, base)); h.x += (m * Math.min(to, h.grip + lump * 0.9 + 0.35) - h.x) * k; /* a thumb holds on where it landed and goes only as far as the clay does, or it would slide off */ const top = H.p < 3 && lump < 0.3 ? ly * Math.sqrt(1 - Math.min(0.9, (h.x / H[0]) ** 2)) : ly; h.y += (clamp(pair[m].y + 0.35, -top, top) - h.y) * k; } else if (s.two < 0.05) { h.x = s.x + m * 0.78; h.y = s.y; } }
     },
     apply(hand, m, origin, t) {
       const apart = s.long * 0.9 + clamp(s.spread * 0.3, -0.3 * Math.min(1, s.long), 0.4);
       const e = s.press * s.press * (3 - 2 * s.press), flat = 1 - 0.8 * Math.min(1, s.long / 1.2), idle = 1 - clamp(e / 0.18, 0, 1); // lifted thumbs step aside so the break is visible; behind a thin, drawn-out lump fingers lie flat or they would show in front of it
-      const mix = (a, b) => a + (b - a) * s.two, h = s.thumb[m];
-      return grip(hand, m, origin, { H: s.H, x: mix(s.x * (1 - idle * 0.4) + m * (0.78 + idle * 1.35 + apart), h.x + m * idle * 1.1), y: mix(s.y + m * 0.1, h.y) + Math.sin(t * 1.3 + m) * 0.03, z: TOUCH + 0.55 - e * (2.1 + 0.3 * Math.min(2, s.long)), // a drawn-out lump is thinner: press further to stay on it
+      return grip(hand, m, origin, { H: s.H, x: s.x * (1 - idle * 0.4) + m * (0.78 + idle * 1.35 + apart), y: s.y + m * 0.1 + Math.sin(t * 1.3 + m) * 0.03, z: TOUCH + 0.55 - e * (2.1 + 0.3 * Math.min(2, s.long)), // a drawn-out lump is thinner: press further to stay on it
          away: apart, roll: 0, curl: [0.16, 0.16, 0.2, 0.22].map(c => (c + 0.3 * e) * flat) });
     },
   };
@@ -171,7 +154,7 @@ export function createCameraHands() {
     play(on, model, dt, live, H = HALF, surf = null) {
       const st = this.state || this.begin(on), k = r => 1 - Math.exp(-dt * r), info = {}, two = on.length > 1, rays = [], key = `${on}|${H.map(v => v.toFixed(1))}`;
       const R = {}, mean = V(), hits = surf?.key === key ? surf.hits : null;
-      const lump = st.lump ||= createStretch(); lump.d = surf?.across ? surf.pulled : 0; let held = 0, drew = 0; // how far it is drawn out already
+      const lump = st.lump ||= createStretch(); lump.d = surf?.across ? surf.pulled : 0; lump.g = surf?.grip || lump.g; let held = 0, drew = 0; // how far it is drawn out already
       for (const s of on) { const r = R[s] = this.read(s); r.c = hands[s].center.clone().add(r.mid); r.c.z = 0; mean.addScaledVector(r.c, 1 / on.length); }
       // the webcam sees about twice as much space as the scene shows
       const to = mean.clone().multiplyScalar(0.42).clamp(V(-4.5, -1.6, 0), V(4.5, 2.4, 0));

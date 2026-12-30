@@ -21,9 +21,10 @@
 
 ### 手機、平板：用手指
 
-1. 按「**用手指玩**」。
-2. 用**一根或兩根手指**按住玩具，殼就會裂開。
-3. 兩根手指**張開**，把內餡拉長；**捏合**，推回一團。
+1. 按「**開始捏**」。畫面上沒有虛擬的手，你的手指按在哪裡，就捏在哪裡。
+2. **按住不放**，手指會慢慢陷進去，殼就會裂開。輕點一下不會破。
+3. 兩根手指從玩具**兩邊往中間夾**，可以把它捏扁。
+4. 兩根手指按在玩具上再**張開**，把內餡拉長，往哪個方向都可以；**捏合**，推回一團。只用一根手指往外拖也行。
 
 ### 電腦鏡頭：用自己的雙手
 
@@ -40,7 +41,7 @@
 
 | 原味 | 巧克力 | 麻糬 | 鹹鴨蛋 |
 |:---:|:---:|:---:|:---:|
-| <img src="docs/images/original.jpg" width="190" alt="捏開的原味，白色脆殼和白色內餡"> | <img src="docs/images/chocolate.jpg" width="190" alt="捏開的巧克力，深色脆殼和焦糖色內餡"> | <img src="docs/images/mochi.jpg" width="190" alt="粉紅色的麻糬，沒有殼"> | <img src="docs/images/salted-egg.jpg" width="190" alt="捏開的鹹鴨蛋，白殼和橘色蛋黃"> |
+| <img src="docs/images/original.jpg" width="190" alt="捏開的原味，白色脆殼和白色內餡"> | <img src="docs/images/chocolate.jpg" width="190" alt="捏開的巧克力，深色脆殼和焦糖色內餡"> | <img src="docs/images/mochi.jpg" width="190" alt="正在拉長的粉紅色麻糬，外面有一層粉，擦掉的地方露出濕潤的皮"> | <img src="docs/images/salted-egg.jpg" width="190" alt="捏開的鹹鴨蛋，白殼和橘色蛋黃"> |
 | 脆殼，軟內餡 | 殼比較厚，裂得慢 | 沒有殼，拉得長 | 一捏就爆漿，越揉越橘 |
 
 想換一款，按畫面下方的按鈕，或直接點盤子上的那顆。
@@ -51,7 +52,7 @@
 |---|:---:|---|
 | 左右轉、上下轉 | `←` `→` `↑` `↓` | 把玩具轉到別的面（先鬆開手指） |
 | 換一顆 | `R` | 換一顆全新的，重新捏 |
-| 改用鏡頭／改用滑鼠 | | 切換玩法 |
+| 改用鏡頭／改用滑鼠／改用手指 | | 切換玩法 |
 | 靜音 | | 關閉或開啟聲音 |
 | 解壓模式 | `Esc` 結束 | 跟著圓圈呼吸：吸氣 4 秒放開，吐氣 6 秒捏緊 |
 | 錄影 | | 錄一段最長 15 秒的直式影片，再按一次提早結束，錄完可以儲存或分享 |
@@ -91,7 +92,7 @@ Free, nothing to install, no sign-up. Best with sound on. The buttons are in Chi
 | On | Start with | Crack it | Stretch it | Push it back |
 |---|---|---|---|---|
 | Computer, mouse | 用滑鼠玩 | Press and hold | Hold and drag outwards | Hold and drag to the middle |
-| Phone or tablet | 用手指玩 | Press with one or two fingers | Spread two fingers | Pinch two fingers |
+| Phone or tablet | 開始捏 | Press and hold, or squeeze it from both sides with two fingers | Spread two fingers, or drag one outwards | Pinch two fingers |
 | Computer, webcam | 開啟鏡頭 | Show thumb and index finger, then pinch slowly | Pinch with both hands and pull apart | Move your hands together |
 
 The webcam mode asks for permission and downloads about 20 MB the first time.

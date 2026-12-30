@@ -30,6 +30,7 @@ button:disabled { opacity: .7; cursor: progress; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 #switch::before { content: "改用鏡頭"; }
 [data-mode=camera] #switch::before { content: "改用滑鼠"; }
+.touch[data-mode=camera] #switch::before { content: "改用手指"; }
 #guide { display: none; position: fixed; left: 50%; top: clamp(64px, 11vh, 110px); translate: -50%; text-align: center; padding: .8rem 1.4rem 1rem; border-radius: 18px; background: rgba(12, 14, 22, .82); }
 [data-mode=camera][data-phase=guide] #guide { display: block; }
 [data-mode=camera][data-phase=guide] #hint { opacity: 0 !important; }
@@ -65,5 +66,16 @@ button:disabled { opacity: .7; cursor: progress; }
 /* a long press is a squeeze: no text selection, no magnifier, no double-tap zoom */
 body { touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 .touch button { min-height: 42px; }
+
+#acts { display: contents; }
+/* ---------- playing with fingers: what you use most sits at the bottom, where the thumb is; nothing covers the toy ---------- */
+.bare #acts { display: flex; flex-wrap: nowrap; position: fixed; left: 0; right: 0; width: max-content; margin: auto; gap: .5rem; bottom: calc(74px + env(safe-area-inset-bottom)); }
+.bare #acts button { min-height: 46px; padding: .4rem 1.1rem; font-size: .9375rem; }
+.bare #kinds button { min-height: 44px; }
+.bare #hint { bottom: calc(134px + env(safe-area-inset-bottom)); }
+.bare.done #new { background: var(--cream); color: var(--ink); border-color: var(--cream); }
+.bare #bar { flex-wrap: nowrap; justify-content: flex-end; }
+.bare #stage { cursor: default; }
+@media (orientation: landscape) and (max-height: 500px) { .bare #acts { flex-direction: column; left: auto; right: calc(12px + env(safe-area-inset-right)); margin: 0; bottom: calc(16px + env(safe-area-inset-bottom)); } .bare #hint { bottom: calc(74px + env(safe-area-inset-bottom)); } }
 
 @media (max-width: 640px) { #see { width: 112px; top: 68px; } #bar { left: 12px; right: 12px; top: calc(12px + env(safe-area-inset-top)); gap: .4rem; } #bar button { padding: .4rem .75rem; } #see { top: calc(108px + env(safe-area-inset-top)); } #kinds { gap: .3rem; } #kinds button { padding: .4rem .6rem; gap: .3rem; font-size: .8125rem; } }

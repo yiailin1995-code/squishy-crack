@@ -230,10 +230,10 @@ export class Shell {
 
   /** The clay is being drawn out: the shell over the part that lengthens comes apart. */
   part() {
-    const w = this.stretch, a = w.a; let n = 0;
+    const w = this.stretch; let n = 0;
     for (const e of this.edges) {
       if (e.broken || n > 3) continue; const p = this.s[e.a].p, q = this.s[e.b].p; if (this.s[e.a].free || this.s[e.b].free) continue;
-      if (Math.abs(w.along(p[a]) - w.along(q[a])) - Math.abs(p[a] - q[a]) > 0.12 + 0.2 * e.tough) { this.snap(e, 0.35); this.regroup = true; n++; }
+      const x = w.on(p), y = w.on(q); if (Math.abs(w.along(x) - w.along(y)) - Math.abs(x - y) > 0.12 + 0.2 * e.tough) { this.snap(e, 0.35); this.regroup = true; n++; }
     }
   }
   /** ground: how far (0…1) the whole lump has been kneaded through. */

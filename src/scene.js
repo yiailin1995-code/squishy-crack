@@ -22,21 +22,26 @@ const filmed = s => { // the shine follows the film, not what is under it
     #endif`);
 };
 
-// tilt of the table relative to the viewer's line of sight
-const TILT = 0.66;
-export const PLATE_N = new THREE.Vector3(0, Math.sin(TILT), Math.cos(TILT));
-const PLATE_P = new THREE.Vector3(0, -2.4, -6.6);
-export const PLATE = { n: PLATE_N.toArray(), d: PLATE_N.dot(PLATE_P) + 0.12 };
+// Two ways to set the table. tilt: of the table relative to the viewer's line of sight · at: middle of the plate · size: of everything on the table
+// · wide, high: least that must be in view, cm; room: or this much beside the toy, for fingers to come in from the sides · sharp: most screen pixels per CSS pixel · mid: height in the middle of the picture · sun, bright, sky, shade, blur: the light and its shadows
+export const BED = 1.95; // cm: how high above the plate the middle of a toy lies
+const flat = tilt => new THREE.Vector3(0, Math.sin(tilt), Math.cos(tilt));
+const SEATS = {
+  hands: { tilt: 0.66, at: new THREE.Vector3(0, -2.4, -6.6), size: 1, wide: 12.6, high: 15.2, mid: 0.7, sharp: 1.5, sun: [-11, 19, 22], bright: 2.7, sky: 0.42, shade: 0.42, blur: 4 },   // hands hold the toy above the plate
+  touch: { tilt: 0.24, at: flat(0.24).multiplyScalar(-BED), size: 0.74, room: 2.9, high: 11.5, mid: 0.5, sharp: 2, sun: [-17, 17, 15], bright: 2.35, sky: 0.32, shade: 0.36, blur: 5 }, // lower light, so that dents show  // it lies on the plate, seen from above, about as big as a real one
+};
+export const PLATE_N = new THREE.Vector3(), PLATE = { n: [0, 0, 1], d: 0 };
 
 // soft dark line where a thumb meets the surface (thumbs given as view-space capsules)
 const CAPS = { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 1e4, 0.8)) };
 const CONTACT = `uniform vec4 uCaps[8];
 float nearThumb(vec3 p){ float d = 9.; for (int i=0;i<8;i+=2){ vec3 a=uCaps[i].xyz, b=uCaps[i+1].xyz, e=b-a; float t=clamp(dot(p-a,e)/max(dot(e,e),1e-4),0.,1.); d=min(d, length(p-a-e*t)-uCaps[i].w); } return smoothstep(-.15,.75,d); }`;
-function ao(shader, expr) {
+function ao(shader, expr, deep = 'vec3(.50,.455,.46)', more = '') {
   shader.uniforms.uCaps = CAPS; shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\n${CONTACT}`); // darken indirect and direct light in creases, with a warm bounce
   shader.fragmentShader = shader.fragmentShader.replace('#include <aomap_fragment>', `
-    { float a = (${expr}) * mix(.38, 1., nearThumb(-vViewPosition)); vec3 t = mix(vec3(.50,.455,.46), vec3(1.), a);
-      reflectedLight.indirectDiffuse *= t*t; reflectedLight.directDiffuse *= mix(vec3(.80,.76,.75), vec3(1.), a); reflectedLight.indirectSpecular *= a*a; }`);
+    { float a = (${expr}) * mix(.38, 1., nearThumb(-vViewPosition)); vec3 t = mix(${deep}, vec3(1.), a);
+      reflectedLight.indirectDiffuse *= t*t; reflectedLight.directDiffuse *= mix(vec3(.80,.76,.75), vec3(1.), a); reflectedLight.indirectSpecular *= a*a; }
+    ${more}`);
 }
 
 export function createScene(canvas) {
@@ -51,7 +56,7 @@ export function createScene(canvas) {
   const rim = new THREE.DirectionalLight(0xbfd0ff, 0.55); rim.position.set(16, 6, 8); scene.add(key, rim);
 
   // ---------- table ----------
-  const table = new THREE.Group(); table.position.copy(PLATE_P); table.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), PLATE_N); scene.add(table);
+  const table = new THREE.Group(); scene.add(table); // placed by sit()
   const top = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), new THREE.MeshStandardMaterial({ color: 0x05070e, roughness: 0.7, envMapIntensity: 0.2 })); top.position.z = -1.5; top.receiveShadow = true; table.add(top);
   const prof = [[0, 0], [5.6, 0], [6.1, 0.06], [6.7, 0.42], [7.1, 0.62], [9.6, 1.12], [9.95, 1.16], [10.1, 1.05], [9.9, 0.9], [7, 0.2], [6, -0.5], [0, -0.5]];
   const curve = new THREE.CatmullRomCurve3(prof.map(p => new THREE.Vector3(p[0], p[1], 0)), false, 'centripetal');
@@ -92,20 +97,29 @@ export function createScene(canvas) {
   fillG.setIndex(new THREE.BufferAttribute(new Uint32Array(CAP * 6), 1).setUsage(THREE.DynamicDrawUsage)); fillG.setDrawRange(0, 0);
   const fillMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.82, clearcoatRoughness: 0.12, envMapIntensity: 1.15 });
   // a filling in layers: white, the yolk that breaks out of it, and the one colour they end up as
-  const uni = { uFilm: { value: 0 }, uCrumb: { value: 0 }, uLayers: { value: 0 }, uMix: { value: 0 }, uWhite: { value: new THREE.Color() }, uYolk: { value: new THREE.Color() }, uBlend: { value: new THREE.Color() } };
+  const uni = { uFlour: { value: 0 }, uPull: { value: 0 }, uSkin: { value: new THREE.Color() }, uGlow: { value: new THREE.Color() }, uFilm: { value: 0 }, uCrumb: { value: 0 }, uLayers: { value: 0 }, uMix: { value: 0 }, uWhite: { value: new THREE.Color() }, uYolk: { value: new THREE.Color() }, uBlend: { value: new THREE.Color() } };
   fillMat.onBeforeCompile = s => {
     Object.assign(s.uniforms, uni); filmed(s);
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 rest; attribute float ao, yolk; varying vec3 vR; varying float vA, vY;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvR=rest*.25; vA=ao; vY=yolk;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vR; varying float vA, vY; uniform float uLayers, uMix; uniform vec3 uWhite, uYolk, uBlend;\n${NOISE}\n${FILM}`)
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vR; varying float vA, vY; uniform float uLayers, uMix, uFlour, uPull; uniform vec3 uWhite, uYolk, uBlend, uSkin, uGlow; float flour = 0.;\n${NOISE}\n${FILM}`)
       .replace('#include <color_fragment>', `if (uLayers > .5) {
         float a = n3(vR*1.2)*.55 + n3(vR*3.3)*.3 + n3(vR*9.)*.15, y = smoothstep(-.04, .05, vY*1.1 + uMix*1.5 - .12 - a);
         vec3 q = vR + 1.2*vec3(n3(vR*.9), n3(vR*.9+7.), n3(vR*.9+13.)); float s = n3(q*vec3(1.6,4.6,1.6));
         vec3 c = mix(uWhite*(.93+.1*a), uYolk*(.9+.2*a), y);
         c = mix(c, uWhite, .75*smoothstep(.56,.7,s)*smoothstep(.12,.4,uMix)*(1.-smoothstep(.6,1.,uMix))); // white dragged through it
-        diffuseColor.rgb = mix(c, uBlend*(.9+.2*s), smoothstep(.45,1.,uMix)); }`)
+        diffuseColor.rgb = mix(c, uBlend*(.9+.2*s), smoothstep(.45,1.,uMix)); }
+      else if (uFlour > .5) { // rice cake: smooth, moist skin under a patchy dusting of flour, which fingers rub off and pulling thins out
+        vec3 q = mat3(0.,.8,.6, -.8,.36,-.48, -.6,-.48,.64)*vR, w = q + .5*vec3(n3(q*2.), n3(q*2.+9.), n3(q*2.+17.)); // turned and warped, or its grid shows
+        float g = n3(w*1.3)*.4 + n3(w.yzx*2.9)*.35 + n3(q*8.)*.25, grain = n3(q*30.);
+        flour = smoothstep(.0, .8, g*.8 + .38 - .72*clamp(vY + uPull*.5, 0., 1.)) * (.74 + .26*grain);
+        diffuseColor.rgb = mix(uSkin*(.94+.1*g), vec3(1.,.94,.925), .62*flour); }`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = uFlour > .5 ? mix(.36, .96, flour) : roughness;')
       .replace('#include <emissivemap_fragment>', 'if (uLayers > .5) totalEmissiveRadiance += diffuseColor.rgb*vec3(.22,.13,.10)*vA;') // light carries a little way into it
-      .replace('#include <normal_fragment_maps>', `{ float fw = length(fwidth(vR)); float h = n3(vR*1.7)*.5 + n3(vR*5.)*.16*smoothstep(.12,.02,fw) + n3(vR*21.)*.09*smoothstep(.06,.01,fw); normal = bumpN(normal, -vViewPosition, h, .10); }`);
-    ao(s, 'smoothstep(0.,.95,vA)');
+      .replace('#include <normal_fragment_maps>', `{ float fw = length(fwidth(vR)); float h = n3(vR*1.7)*.5 + n3(vR*5.)*.16*smoothstep(.12,.02,fw) + n3(vR*21.)*.09*smoothstep(.06,.01,fw); if (uFlour > .5) h = n3(vR*1.1)*.35 + flour*(.10 + .10*n3(vR*21.)*smoothstep(.06,.01,fw)); normal = bumpN(normal, -vViewPosition, h, .10); }`);
+    ao(s, 'smoothstep(0.,.95,vA)', 'mix(vec3(.50,.455,.46), vec3(.70,.40,.42), uFlour)', `if (uFlour > .5) { // light goes a little way in and comes out again: shade is never grey, and the edge of it glows
+      float nl = dot(normal, normalize(vec3(-.35,.6,.7))), nv = clamp(dot(normal, normalize(vViewPosition)), 0., 1.);
+      reflectedLight.directDiffuse += diffuseColor.rgb*uGlow*(.30*smoothstep(-.8,.1,nl)*smoothstep(.75,-.1,nl) + .10*uPull);
+      reflectedLight.indirectDiffuse += vec3(1.,.93,.92)*flour*.14*pow(1.-nv, 2.4); }`); // flour catches light edge-on
   };
   const fill = new THREE.Mesh(fillG, fillMat); fill.frustumCulled = false; fill.castShadow = fill.receiveShadow = true;
   fill.scale.setScalar(CELL); fill.position.set(-CENTER[0] * CELL, -CENTER[1] * CELL, -CENTER[2] * CELL); block.add(fill);
@@ -151,13 +165,14 @@ export function createScene(canvas) {
   };
   const bag = new THREE.Mesh(bagG, bagMat); bag.frustumCulled = false; bag.visible = false; block.add(bag);
 
-  let inHand = null, half = [1, 1, 1];
+  let inHand = null, half = KINDS.classic.shape.half, seat = null; // seat: how the table is set now, see SEATS
   function newShell(seed, kind = 'classic') {
     const K = KINDS[kind]; for (const [m, look] of [[shellMat, K.shell], [fillMat, K.fill]]) { const { color, ...rest } = look; m.color.set(color); Object.assign(m, { clearcoat: 0, ...rest }); m.needsUpdate = true; }
-    uni.uLayers.value = K.layers ? 1 : 0; uni.uCrumb.value = K.bag ? 1 : 0; uni.uMix.value = uni.uFilm.value = 0; if (K.layers) { uni.uWhite.value.set(K.layers.white); uni.uYolk.value.set(K.layers.yolk); uni.uBlend.value.set(K.layers.blend); }
+    uni.uLayers.value = K.layers ? 1 : 0; uni.uFlour.value = K.flour ? 1 : 0; uni.uPull.value = 0; if (K.flour) { uni.uSkin.value.set(K.flour.skin); uni.uGlow.value.set(K.flour.glow); } block.scale.setScalar(1);
+    uni.uCrumb.value = K.bag ? 1 : 0; uni.uMix.value = uni.uFilm.value = 0; if (K.layers) { uni.uWhite.value.set(K.layers.white); uni.uYolk.value.set(K.layers.yolk); uni.uBlend.value.set(K.layers.blend); }
     bag.visible = K.bag; half = K.shape.half; bagSize.value.set(half[0] + 0.85, half[1] + 0.95);
     dustMat.color.set(K.fill.color).lerp(new THREE.Color(0xffffff), 0.35); specks.fill(1e4); dustG.attributes.position.needsUpdate = true; flying.clear(); shell.visible = !K.bare;
-    if (inHand !== kind) { for (const id in spare) spare[id].visible = id !== kind; inHand = kind; bake(); } // the one in your hands is not on the tray
+    if (inHand !== kind) { for (const id in spare) spare[id].visible = id !== kind; inHand = kind; if (seat.room) resize(); else bake(); } // the one in your hands is not on the tray
     const g = buildShell(seed, true, K), b = new THREE.BufferGeometry(), sd = new Float32Array(g.pos.length);
     g.shard.forEach((s, i) => sd.set(g.seeds[s], i * 3));
     for (const [k, v, n] of [['position', g.pos, 3], ['normal', g.nrm, 3], ['shard', g.shard, 1], ['side', g.side, 1], ['rim', g.rim, 1], ['seed', sd, 3]]) b.setAttribute(k, new THREE.BufferAttribute(v, n));
@@ -211,8 +226,15 @@ export function createScene(canvas) {
   // scene. Live shadows land on an invisible catcher over the plate.
   const still = new THREE.Scene(); still.background = scene.background; still.environment = scene.environment; still.environmentIntensity = scene.environmentIntensity;
   const baked = new THREE.WebGLRenderTarget(4, 4, { samples: 4, type: THREE.HalfFloatType });
-  const catcher = new THREE.Mesh(new THREE.CircleGeometry(16, 48), new THREE.ShadowMaterial({ opacity: 0.42, color: 0x0a0604 }));
-  catcher.position.copy(PLATE_P).addScaledVector(PLATE_N, 0.04); catcher.quaternion.copy(table.quaternion); catcher.receiveShadow = true; scene.add(catcher);
+  const catcher = new THREE.Mesh(new THREE.CircleGeometry(16, 48), new THREE.ShadowMaterial({ color: 0x0a0604 }));
+  catcher.receiveShadow = true; scene.add(catcher);
+  /** Set the table: 'hands' or 'touch'. */
+  function sit(name) {
+    if (seat === SEATS[name]) return; seat = SEATS[name]; PLATE_N.copy(flat(seat.tilt)); PLATE.n = PLATE_N.toArray(); PLATE.d = PLATE_N.dot(seat.at) + 0.12 * seat.size;
+    key.position.set(...seat.sun); key.intensity = seat.bright; key.shadow.radius = seat.blur; catcher.material.opacity = seat.shade; scene.environmentIntensity = still.environmentIntensity = seat.sky;
+    table.position.copy(seat.at); table.scale.setScalar(seat.size); table.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), PLATE_N);
+    catcher.position.copy(seat.at).addScaledVector(PLATE_N, 0.04); catcher.quaternion.copy(table.quaternion); resize();
+  }
   scene.remove(table); still.add(table);
   function bake() {
     const s = renderer.getDrawingBufferSize(new THREE.Vector2()); baked.setSize(s.x, s.y);
@@ -224,13 +246,15 @@ export function createScene(canvas) {
   let quality = 1, budget = 2.0e6;
   function resize() {
     const w = canvas.clientWidth || innerWidth, h = canvas.clientHeight || innerHeight, a = w / h;
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5, Math.sqrt(budget / (w * h))) * quality); renderer.setSize(w, h, false);
-    const view = Math.max(15.2, 12.6 / a), d = view / 2 / Math.tan(camera.fov * Math.PI / 360);
-    camera.aspect = a; camera.position.set(0, 0.7, d); camera.lookAt(0, 0.7, 0); camera.updateProjectionMatrix(); camera.updateMatrixWorld(); bake();
+    renderer.setPixelRatio(Math.min(devicePixelRatio, seat.sharp, Math.sqrt(budget / (w * h))) * quality); renderer.setSize(w, h, false);
+    const view = Math.max(seat.high, (seat.wide || 2 * half[0] + seat.room) / a), d = view / 2 / Math.tan(camera.fov * Math.PI / 360);
+    camera.aspect = a; camera.position.set(0, seat.mid, d); camera.lookAt(0, seat.mid, 0); camera.updateProjectionMatrix(); camera.updateMatrixWorld(); bake();
   }
-  addEventListener('resize', resize); resize();
+  addEventListener('resize', resize); sit('hands');
   return {
-    puff, drift,
+    puff, drift, sit,
+    /** The toy as a whole spreads by this share, and gets as much thinner. */
+    spread(k) { block.scale.set(1 + k, 1 + k, 1 / (1 + k) ** 2); },
     /** Which toy on the tray is under this point of the screen? */
     pick(x, y) { const b = canvas.getBoundingClientRect(), r = new THREE.Raycaster(); r.setFromCamera({ x: (x - b.left) / b.width * 2 - 1, y: 1 - (y - b.top) / b.height * 2 }, camera); return r.intersectObjects(Object.values(spare).filter(m => m.visible), false)[0]?.object.userData.kind ?? null; },
     /** 0 as usual … 1 dimmed and warm, for the calm mode. */
@@ -240,7 +264,7 @@ export function createScene(canvas) {
     setBudget(px) { budget = px; resize(); },
     setQuality(q) { quality = q; resize(); }, get quality() { return quality; },
     update(f) {
-      tex.image.data.set(f.shards); tex.needsUpdate = true; uni.uMix.value = f.mixed; if (bag.visible) uni.uFilm.value += ((f.cracked ? 0.05 + 0.12 * Math.min(1, f.broken + f.mixed) : 0.01) - uni.uFilm.value) * 0.06;
+      tex.image.data.set(f.shards); tex.needsUpdate = true; uni.uMix.value = f.mixed; uni.uPull.value = Math.min(1, f.pulled / 2.5); if (bag.visible) uni.uFilm.value += ((f.cracked ? 0.05 + 0.12 * Math.min(1, f.broken + f.mixed) : 0.01) - uni.uFilm.value) * 0.06;
       if (!f.verts) return; const v = f.verts;
       if (f.yolk) { yolk.array.set(f.yolk); yolk.clearUpdateRanges(); yolk.addUpdateRange(0, f.yolk.length); yolk.needsUpdate = true; }
       if (bag.visible) { let x = 0, y = 0; for (let o = 0; o < v.length; o += 10) { x = Math.max(x, Math.abs(v[o] - CENTER[0])); y = Math.max(y, Math.abs(v[o + 1] - CENTER[1])); } const s = bagSize.value; s.x += (Math.max(half[0] + 0.6, x * CELL + 0.55) - s.x) * 0.2; s.y += (Math.max(half[1] + 0.7, y * CELL + 0.65) - s.y) * 0.2; } // it fills out as the lump spreads

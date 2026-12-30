@@ -32,6 +32,10 @@ const EH = Object.assign([3.5, 2.45, 2.2], { p: 2 }), BLUNT = 0.085;
 const egg = (x, y, z) => { const a = x / EH[0], l = Math.hypot(a, y / EH[1], z / EH[2]), u = l ? a / l : 0; return l / (1 - BLUNT * (5 * u * u * u - 3 * u) / 2); };
 export const EGG = solid(EH, egg, (x, y, z) => { const e = 1e-3; return [egg(x + e, y, z) - egg(x - e, y, z), egg(x, y + e, z) - egg(x, y - e, z), egg(x, y, z + e) - egg(x, y, z - e)]; });
 
+/** A rice cake pressed into shape by hand: round and plump, not quite even. */
+const MH = Object.assign([2.8, 2.6, 1.95], { p: 2.45 }), dough = (x, y, z) => { const l = Math.hypot(x, y, z); if (!l) return 0; const t = Math.atan2(y, x), out = (x * x + y * y) / (l * l); return field(x, y, z, MH) * (1 - 0.022 * out * (Math.sin(2 * t + 0.6) + 0.6 * Math.sin(3 * t + 2.1) + 0.35 * Math.sin(5 * t))); };
+export const MOCHI = solid(MH, dough, (x, y, z) => { const e = 1e-3; return [dough(x + e, y, z) - dough(x - e, y, z), dough(x, y + e, z) - dough(x, y - e, z), dough(x, y, z + e) - dough(x, y, z - e)]; });
+
 export function rng(seed) {
   let a = seed >>> 0;
   return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };

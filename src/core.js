@@ -73,7 +73,7 @@ export function createCore() {
   const place = () => { for (let k = 0; k < count; k++) { const x = D[k * 3], y = D[k * 3 + 1], z = D[k * 3 + 2], l = radius(x, y, z) * marks[k][1] / CELL; P[k * STRIDE] = CENTER[0] + x * l; P[k * STRIDE + 1] = CENTER[1] + y * l; P[k * STRIDE + 2] = CENTER[2] + z * l; } };
   let K = KINDS.classic; // K.puff: foam clay swells a little once the shell no longer holds it in · K.round: passes a frame that round off ridges
   function reset(kind = KINDS.classic) {
-    K = kind; if (K.shape !== form || K.flat !== slack) mould(K.shape, K.flat); yolk.fill(0); self.heal = 0; vel.fill(0); r.set(r0); load.fill(0); held.fill(0); worked.fill(0); accept.fill(1); give.fill(9); ask.fill(0); ncol = 0; packed = 0; calm = false; puffed = 0; broken = 0;
+    K = kind; if (K.shape !== form || K.flat !== slack) mould(K.shape, K.flat); yolk.fill(0); self.heal = 0; self.floor = null; vel.fill(0); r.set(r0); load.fill(0); held.fill(0); worked.fill(0); accept.fill(1); give.fill(9); ask.fill(0); ncol = 0; packed = 0; calm = false; puffed = 0; broken = 0;
     marks.forEach(([i], k) => { for (let a = 0; a < 3; a++) D[k * 3 + a] = X[i * 3 + a]; }); P.fill(0); place();
     for (let k = 0; k < count; k++) for (let a = 0; a < 3; a++) P[k * STRIDE + 28 + a] = P[k * STRIDE + a] - CENTER[a];
   }
@@ -95,9 +95,15 @@ export function createCore() {
           t -= in_; if (t <= CORE * 0.9) { t = CORE * 0.9; break; }
         }
         if (t < was) { const low = Math.min(was, r0[i] - give[i]); if (t < low) { ask[i] = Math.max(ask[i], low - t); t = low; } t = was - (was - t) * yields; } // unbroken shell holds the finger off the clay beneath it
-        if (t < was) { if (was - t > 5e-4) moved = true; load[i] += area[i] * (was ** 3 - t ** 3) / 3; worked[i] = Math.min(1, worked[i] + (was - t) * 0.9); r[i] = t; }
+        if (t < was) { if (was - t > 5e-4) moved = true; load[i] += area[i] * (was ** 3 - t ** 3) / 3; worked[i] = Math.min(1, worked[i] + (was - t) * (K.flour ? 0.75 : 0.9)); r[i] = t; }
       }
     }
+    if (K.flour && moved) for (let it = 0; it < 3; it++) { for (let i = 0; i < n; i++) { const k = i * 4; tmp[i] = (worked[near[k]] + worked[near[k + 1]] + worked[near[k + 2]] + worked[near[k + 3]]) / 4; } for (let i = 0; i < n; i++) worked[i] += (tmp[i] - worked[i]) * 0.6; } // flour smears: no hard edge round a fingerprint
+    // lying on a table: what is squeezed down has to go out at the sides
+    if (self.floor) { const { n: N, d } = self.floor; for (let i = 0; i < n; i++) {
+      const f = -(X[i * 3] * N[0] + X[i * 3 + 1] * N[1] + X[i * 3 + 2] * N[2]); if (f < 0.05 || r[i] * f < d) continue; const was = r[i], t = d / f; // 2: held, but not by a finger
+      held[i] ||= 2; if (was - t > 5e-4) moved = true; load[i] += area[i] * (was ** 3 - t ** 3) / 3; r[i] = t;
+    } }
   }
   /** Displaced clay moves about inside and comes up wherever nothing holds it down. */
   function flow() {
@@ -166,9 +172,10 @@ export function createCore() {
 
   const self = {
     heal: 0, // 1/s: in the calm mode every filling slowly takes its shape again
+    floor: null, // { n: which way is up, d: cm from the middle down to the table }, in the toy's own frame
     P, C, STRIDE, count, reset, get total() { return total; },
     /** How much of what lies at the surface in direction p is yolk, 0…1; and the same for every vertex of the mesh. */
-    yolkAt: p => radius(p[0], p[1], p[2], yolk), get yolk() { return K.yolk ? yolk : null; },
+    yolkAt: p => radius(p[0], p[1], p[2], yolk), get yolk() { return K.yolk ? yolk : K.flour ? worked : null; }, // or, for a floured toy, where the flour has been rubbed off
     w: {
       setColliders(c) { ncol = Math.min(64, c); },
       /** Around 2.5 deep inside, 1.25 at the surface, 0 a little way out. Cell coordinates. */

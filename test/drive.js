@@ -40,3 +40,34 @@ export async function drive(noise = 0.25) {
   };
   return (window.D = D);
 }
+/** Pretend fingers on the screen. const F = (await import('/test/drive.js')).fingers(); x, y in cm from the toy's resting place, y up. */
+export function fingers() {
+  const A = window.__app, cv = document.getElementById('stage'), Vec = A.origin.constructor, down = new Set(); A.manual = true;
+  const px = (x, y) => { const p = new Vec(x, y, 1).project(A.S.camera), r = cv.getBoundingClientRect(); return { clientX: r.left + (p.x + 1) / 2 * r.width, clientY: r.top + (1 - p.y) / 2 * r.height }; };
+  const send = (type, id, x, y) => cv.dispatchEvent(new PointerEvent(type, { ...px(x, y), pointerId: id, pointerType: 'touch', isPrimary: id === 1, bubbles: true, cancelable: true }));
+  const real = cv.setPointerCapture; cv.setPointerCapture = () => {}; // pretend pointers cannot be captured
+  const F = {
+    /** n frames; at(u) gives where each finger is, u running 0…1: [[x, y], …] or null for one that is up. */
+    async run(n, at) {
+      let act = 0, snaps = 0, ms = 0, peak = 0;
+      for (let i = 0; i < n; i++) {
+        (at ? at(n > 1 ? i / (n - 1) : 1) : []).forEach((p, k) => { const id = k + 1; if (p) { send(down.has(id) ? 'pointermove' : 'pointerdown', id, ...p); down.add(id); } else if (down.delete(id)) send('pointerup', id, 0, 0); });
+        await A.tick(1); const l = A.last; if (l) { act += l.activity; snaps += l.events.length; ms += l.ms; peak = Math.max(peak, l.ms); }
+      }
+      return { act: +(act / n).toFixed(2), snaps, broken: +(A.last?.broken ?? 0).toFixed(2), pulled: +(A.last?.pulled ?? 0).toFixed(2), ms: +(ms / n).toFixed(1), peak: +peak.toFixed(1) };
+    },
+    async up(n = 0) { for (const id of [...down]) { send('pointerup', id, 0, 0); down.delete(id); } return n ? F.run(n) : null; },
+    end() { cv.setPointerCapture = real; A.manual = false; },
+    /** Pictures of what fn does, side by side on the page: shots [[label, fn], …] */
+    async strip(shots, cols = 3) {
+      const g = A.S.renderer.domElement, w = 400, h = Math.round(w * 1.1), rows = Math.ceil(shots.length / cols), out = document.createElement('canvas'); out.width = w * cols; out.height = h * rows; const c = out.getContext('2d'), log = [];
+      for (const [i, [label, fn]] of shots.entries()) {
+        log.push([label, await fn()]); A.S.render(); const sw = g.width, sh = sw * 1.1, x = (i % cols) * w, y = (i / cols | 0) * h; c.drawImage(g, 0, Math.max(0, (g.height - sh) / 2), sw, sh, x, y, w, h);
+        for (const f of A.touch.state.tips) if (f) { const q = px(f.p[0] + A.origin.x, f.p[1] + A.origin.y), r = cv.getBoundingClientRect(), k = w / r.width; c.beginPath(); c.arc(x + q.clientX * k, y + (q.clientY - r.height / 2) * k + h / 2, 0.7 * w / 8.4, 0, 7); c.strokeStyle = '#0af'; c.lineWidth = 2; c.stroke(); }
+        c.fillStyle = '#fff'; c.font = '18px system-ui'; c.fillText(label, x + 10, y + 24);
+      }
+      document.getElementById('sheet')?.remove(); out.id = 'sheet'; out.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;object-fit:contain;background:#000;z-index:99'; document.body.append(out); return log;
+    },
+  };
+  return (window.F = F);
+}

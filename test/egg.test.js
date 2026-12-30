@@ -18,7 +18,7 @@ test('it is egg shaped: longer than wide, round across, blunter at one end', () 
   for (const d of [[1, 0.3, 0.2], [-1, 0.5, -0.4], [0.1, -1, 0.6]]) for (const S of [EGG, BLOCK]) { const p = S.onSurface(d); assert.ok(Math.abs(S.sdf(...p)) < 1e-6); assert.ok(S.sdf(...p.map(v => v * 1.1)) > 0.1 && S.sdf(...p.map(v => v * 0.9)) < -0.1); }
 });
 test('switching toys refills the right shape', () => {
-  const total = id => { block.reset(3, id); return core.total; }; const a = total('classic'), b = total('egg'); assert.ok(Math.abs(a - b) > 0.5); assert.equal(total('mochi'), a); assert.equal(total('egg'), b);
+  const total = id => { block.reset(3, id); return core.total; }; const a = total('classic'), b = total('egg'); assert.ok(Math.abs(a - b) > 0.5); assert.equal(total('choco'), a); assert.ok(Math.abs(total('mochi') - a) > 0.5, 'mochi has a shape of its own'); assert.equal(total('egg'), b); assert.equal(total('classic'), a);
 });
 test('squeezed, it spreads flat, the yolk comes out where nothing presses, and the shell stays in the bag', () => {
   block.reset(5, 'egg'); const before = size(play(4)); let r = squeeze(); const y1 = mean(r.yolk); assert.ok(r.cracked && r.broken > 0.2 && r.broken < 0.7, `opens only partly: ${r.broken}`); assert.ok(y1 > 0.02, `yolk ${y1}`);
@@ -31,4 +31,8 @@ test('kneaded for long enough it becomes one colour, with the shell ground in; l
   let out = 0; for (let i = 0; i < 78; i++) { const p = [...r.shards.slice(i * 12, i * 12 + 3)]; if (Math.hypot(...p) > core.surface(p).r + 0.02) out++; } assert.ok(out < 20, `${out} bits still on top`); const v = core.volume() / core.total; assert.ok(v > 0.97 && v < 1.1, `volume ${v}`);
   block.reset(6, 'egg'); squeeze(); for (let i = 0; i < 30; i++) r = play(null); const m = r.mixed; for (let i = 0; i < 60; i++) r = play(null); assert.equal(r.mixed, m);
 });
-test('the other toys have neither yolk nor bag', () => { for (const id of ['classic', 'choco', 'mochi']) { block.reset(5, id); const r = squeeze(); assert.equal(r.yolk, undefined); assert.equal(r.mixed, 0); assert.ok(!KINDS[id].bag); } });
+test('the other toys have neither yolk nor bag', () => { for (const id of ['classic', 'choco', 'mochi']) { block.reset(5, id); const r = squeeze(); assert.ok(!KINDS[id].yolk && !KINDS[id].layers && !KINDS[id].bag); if (!KINDS[id].flour) assert.equal(r.yolk, undefined); assert.equal(r.mixed, 0); } });
+test('mochi is floured: it rubs off where the fingers press, stays on elsewhere, and a fresh one is white again', () => {
+  block.reset(5, 'mochi'); assert.ok(Math.max(...play(4).yolk) < 1e-6, 'floured all over at first'); const y = squeeze().yolk, n = y.length; let bare = 0, white = 0; for (const v of y) { if (v > 0.4) bare++; if (v < 0.1) white++; } console.log('flour gone', (bare / n).toFixed(2), 'still on', (white / n).toFixed(2));
+  assert.ok(bare / n > 0.02, `rubbed off ${bare / n}`); assert.ok(white / n > 0.3, `left on ${white / n}`); block.reset(6, 'mochi'); assert.ok(Math.max(...play(4).yolk) < 1e-6);
+});
